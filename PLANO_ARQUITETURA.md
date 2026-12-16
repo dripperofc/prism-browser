@@ -431,6 +431,13 @@ Cada fase só avança com `cargo fmt/check/test` verdes + execução no Windows 
 execuções: Google (regressão), restauração de sessão (2 aberturas encadeadas),
 isolamento com cookie, download real (servidor local). DPI/multi-monitor visual: pendente.
 
+### Ajuste posterior (mesmo dia)
+- **Abertura padrão = Home interna**: `restore_session` desligado por padrão (opt-in nas Configurações).
+  Motivo: abrir direto no site anterior (ex.: Google) era o comportamento indesejado na execução normal.
+  Evidência: execução limpa sem autotests abre `Nova aba`/`about:blank` mesmo com sessão salva no DB.
+- **Mecanismo de busca personalizado**: opção `custom` com template `{query}` (barra de endereço e Home),
+  ao lado de Google/DuckDuckGo/Bing. Não é um índice de busca próprio — é a URL escolhida pelo usuário.
+
 ### Próxima fase
 **Fase B — Prism Shields**: parser EasyList/EasyPrivacy (subset documentado),
 motor no `shields.rs`/`platform.rs` existentes, cache/índices, exceções por site,

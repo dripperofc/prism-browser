@@ -126,6 +126,7 @@ impl App {
             stats.clone(),
         );
         manager.set_search_engine(settings.search_engine.clone());
+        manager.set_search_custom(settings.search_custom_url.clone());
         manager.set_max_alive(settings.max_alive_tabs);
         manager.set_download_dir(settings.download_dir.clone());
         Self {
@@ -456,9 +457,10 @@ impl eframe::App for App {
                 } else if !self.settings.home_page.trim().is_empty()
                     && self.settings.home_page.trim() != "start"
                 {
-                    let u = url::normalize_with_engine(
+                    let u = url::normalize_with_engine_custom(
                         &self.settings.home_page,
                         &self.settings.search_engine,
+                        &self.settings.search_custom_url,
                     );
                     if url::validate_navigation_url(&u) {
                         Destino::Url(u)
@@ -807,6 +809,7 @@ impl eframe::App for App {
                         .selected_text(match self.settings.search_engine.as_str() {
                             "ddg" => "DuckDuckGo",
                             "bing" => "Bing",
+                            "custom" => "Personalizada",
                             _ => "Google",
                         })
                         .show_ui(ui, |ui| {
@@ -831,7 +834,24 @@ impl eframe::App for App {
                                     "Bing",
                                 )
                                 .changed();
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.search_engine,
+                                    "custom".to_string(),
+                                    "Personalizada",
+                                )
+                                .changed();
                         });
+                    if self.settings.search_engine == "custom" {
+                        ui.label("URL do seu mecanismo (use {query} no lugar do termo)");
+                        settings_changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.settings.search_custom_url)
+                                    .hint_text("https://exemplo.com/busca?q={query}")
+                                    .desired_width(340.0),
+                            )
+                            .changed();
+                    }
                     ui.label("Página inicial (vazio = página interna; ou cole uma URL)");
                     settings_changed |= ui
                         .add(
@@ -872,6 +892,8 @@ impl eframe::App for App {
             } else {
                 self.manager
                     .set_search_engine(self.settings.search_engine.clone());
+                self.manager
+                    .set_search_custom(self.settings.search_custom_url.clone());
                 self.manager.set_max_alive(self.settings.max_alive_tabs);
                 self.manager
                     .set_download_dir(self.settings.download_dir.clone());

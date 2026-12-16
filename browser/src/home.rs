@@ -74,6 +74,7 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
       <option value="google">Google</option>
       <option value="ddg">DuckDuckGo</option>
       <option value="bing">Bing</option>
+      <option value="custom">Personalizada</option>
     </select>
     <input id="q" placeholder="Buscar ou digitar um endereço (ex: github.com)" autofocus>
     <button class="go" type="submit">Buscar</button>
@@ -92,14 +93,18 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
   var engines = {
     google: "https://www.google.com/search?q=",
     ddg: "https://duckduckgo.com/?q=",
-    bing: "https://www.bing.com/search?q="
+    bing: "https://www.bing.com/search?q=",
+    custom: "https://www.google.com/search?q="
   };
   function go(v){
     if(!v) return;
     var url;
+    var engine = document.getElementById('engine').value;
     if(/^https?:\/\//i.test(v)) url=v;
     else if(!/\s/.test(v) && v.indexOf('.')>-1) url='https://'+v;
-    else url=engines[document.getElementById('engine').value] + encodeURIComponent(v);
+    else if(engine === 'custom' && engines.custom.indexOf('{query}') > -1)
+      url = engines.custom.replace('{query}', encodeURIComponent(v));
+    else url = (engines[engine] || engines.google) + encodeURIComponent(v);
     window.ipc.postMessage('nav:'+url);
   }
   document.getElementById('f').addEventListener('submit', function(e){
@@ -120,6 +125,7 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
   }
   tick(); setInterval(tick, 20000);
   window.__homeData = function(data){
+    if(data.customSearch) engines.custom = data.customSearch;
     document.getElementById('stats').innerHTML =
       "<b>" + data.blocked + "</b> bloqueadas · " + data.seen + " requisições verificadas";
     var wrap = document.getElementById('recentsWrap');

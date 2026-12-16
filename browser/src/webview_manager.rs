@@ -27,7 +27,7 @@ use crate::permissions::{self, PendingPermission};
 use crate::profile::Profile;
 use crate::shields::{InterceptStats, RequestFilter};
 use crate::storage::{DownloadEntry, Store};
-use crate::url::{normalize_with_engine, parse_ipc_nav, validate_navigation_url};
+use crate::url::{normalize_with_engine_custom, parse_ipc_nav, validate_navigation_url};
 use crate::zoom;
 
 pub const MAX_ALIVE_TABS: usize = 6;
@@ -104,6 +104,7 @@ pub struct WebViewManager {
     filter: Arc<dyn RequestFilter>,
     stats: Arc<InterceptStats>,
     search_engine: String,
+    search_custom: String,
     download_dir_cfg: Arc<Mutex<String>>,
 }
 
@@ -124,12 +125,17 @@ impl WebViewManager {
             filter,
             stats,
             search_engine: "google".to_string(),
+            search_custom: String::new(),
             download_dir_cfg: Arc::new(Mutex::new(String::new())),
         }
     }
 
     pub fn set_search_engine(&mut self, engine: String) {
         self.search_engine = engine;
+    }
+
+    pub fn set_search_custom(&mut self, template: String) {
+        self.search_custom = template;
     }
 
     pub fn set_max_alive(&mut self, n: usize) {
@@ -296,7 +302,7 @@ impl WebViewManager {
     }
 
     pub fn navegar(&mut self, idx: usize, entrada: &str) -> bool {
-        let url = normalize_with_engine(entrada, &self.search_engine);
+        let url = normalize_with_engine_custom(entrada, &self.search_engine, &self.search_custom);
         if !validate_navigation_url(&url) {
             log(&format!(
                 "navegação rejeitada (URL inválida/esquema não permitido): {entrada:?}"
@@ -482,7 +488,8 @@ impl WebViewManager {
             }
             let Some(wv) = &tab.wv else { continue };
             let recentes = self.store.history(tab.profile, 6).unwrap_or_default();
-            let dados = crate::home::home_data(tab.profile, &self.stats, &recentes);
+            let mut dados = crate::home::home_data(tab.profile, &self.stats, &recentes);
+            dados["customSearch"] = serde_json::Value::String(self.search_custom.clone());
             let js = format!("window.__homeData && window.__homeData({dados});");
             let _ = wv.evaluate_script(&js);
         }

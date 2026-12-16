@@ -31,7 +31,8 @@ Já funciona:
 - Atalhos: `Ctrl+T` nova aba, `Ctrl+W` fechar, `Ctrl+Tab` alternar, `Ctrl+L` focar o endereço
 - **Downloads**: salvar em pasta configurável (sem sobrescrever), aviso para arquivos perigosos, lista com abrir pasta/copiar endereço/remover; downloads privados ficam só na sessão
 - **Permissões por site**: pedidos sem decisão são negados e aparecem no painel Permissões (permitir/bloquear por site; privado só vale na sessão)
-- **Configurações persistidas** (mecanismo de busca, página inicial, pasta de downloads, máx. de abas vivas, restaurar sessão) e **restauração da sessão** normal ao abrir
+- **Configurações persistidas** (mecanismo de busca — incluindo **personalizado** com `{query}` —, página inicial, pasta de downloads, máx. de abas vivas)
+- **Abertura sempre na Home** por padrão; restaurar a sessão anterior é opt-in desligado nas Configurações
 - Histórico e favoritos em **SQLite** (`%APPDATA%\Prism Browser\prism.db`), com migração automática do antigo `browser-data.json`; aba privada nunca grava nem lê esses dados
 - Página inicial própria: busca, atalhos, visitados recentemente e estatísticas da sessão
 - Interceptação nativa de requisições registrada em toda aba (por enquanto bloqueia
@@ -185,7 +186,8 @@ Already working:
 - Tab suspension: at most 6 live WebViews (configurable); inactive tabs are suspended (LRU) and restored on activation
 - Downloads: configurable folder, no overwriting, dangerous-file warning, open-folder/copy-link/remove; private downloads are session-only
 - Per-site permissions panel (requests without a saved decision are denied and queued for your decision; private decisions are session-only)
-- Persisted settings (search engine, home page, download folder, live-tab limit, session restore) and normal-session restore on startup
+- Persisted settings (search engine — including a **custom** `{query}` template — home page, download folder, live-tab limit)
+- **Starts on the Home page by default**; restoring the previous session is an opt-in setting (off by default)
 - JS→Rust bridge hardening: IPC accepts only `nav:<http(s) url>` from the home page, site permissions denied by default, `window.open` routed into the current tab after validation
 
 ## Branches

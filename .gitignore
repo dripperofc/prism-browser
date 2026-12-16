@@ -7,3 +7,5 @@ browser-data.json
 EBWebView/
 
 browser-data.json.migrated
+.agents/
+skills-lock.json

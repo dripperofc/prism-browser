@@ -6,8 +6,11 @@ use crate::storage::Store;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// "google" | "ddg" | "bing" — usado pela barra de endereço.
+    /// "google" | "ddg" | "bing" | "custom" — usado pela barra de endereço.
     pub search_engine: String,
+    /// Template do mecanismo personalizado, ex.: `https://duckduckgo.com/?q={query}`.
+    /// Sem `{query}`, o termo é acrescentado codificado no fim da URL.
+    pub search_custom_url: String,
     /// "" ou "start" = página inicial interna; senão URL http(s) aberta em nova aba.
     pub home_page: String,
     /// Pasta de downloads; vazio = pasta Downloads do usuário.
@@ -22,10 +25,12 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             search_engine: "google".to_string(),
+            search_custom_url: String::new(),
             home_page: String::new(),
             download_dir: String::new(),
             max_alive_tabs: 6,
-            restore_session: true,
+            // Padrão: abrir só a Home ao executar (restaurar sessão é opt-in nas Configurações).
+            restore_session: false,
         }
     }
 }
@@ -34,9 +39,12 @@ impl Settings {
     pub fn load(store: &Store) -> Self {
         let mut s = Settings::default();
         if let Some(v) = store.get_setting("search_engine") {
-            if matches!(v.as_str(), "google" | "ddg" | "bing") {
+            if matches!(v.as_str(), "google" | "ddg" | "bing" | "custom") {
                 s.search_engine = v;
             }
+        }
+        if let Some(v) = store.get_setting("search_custom_url") {
+            s.search_custom_url = v;
         }
         if let Some(v) = store.get_setting("home_page") {
             s.home_page = v;
@@ -57,6 +65,7 @@ impl Settings {
 
     pub fn save(&self, store: &Store) -> Result<(), String> {
         store.set_setting("search_engine", &self.search_engine)?;
+        store.set_setting("search_custom_url", &self.search_custom_url)?;
         store.set_setting("home_page", &self.home_page)?;
         store.set_setting("download_dir", &self.download_dir)?;
         store.set_setting(
@@ -81,10 +90,11 @@ mod tests {
         let padrao = Settings::load(&s);
         assert_eq!(padrao.search_engine, "google");
         assert_eq!(padrao.max_alive_tabs, 6);
-        assert!(padrao.restore_session);
+        assert!(!padrao.restore_session); // padrão: abrir só a Home
 
         let custom = Settings {
-            search_engine: "ddg".into(),
+            search_engine: "custom".into(),
+            search_custom_url: "https://duckduckgo.com/html/?q={query}".into(),
             home_page: "https://example.com".into(),
             download_dir: "D:\\\\Downloads".into(),
             max_alive_tabs: 3,

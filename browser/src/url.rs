@@ -32,6 +32,10 @@ pub fn normalize_input(input: &str) -> String {
 }
 
 pub fn normalize_with_engine(input: &str, engine: &str) -> String {
+    normalize_with_engine_custom(input, engine, "")
+}
+
+pub fn normalize_with_engine_custom(input: &str, engine: &str, custom_template: &str) -> String {
     let t = input.trim();
     if t.is_empty() {
         return "about:blank".to_string();
@@ -43,7 +47,21 @@ pub fn normalize_with_engine(input: &str, engine: &str) -> String {
     if !t.contains(char::is_whitespace) && t.contains('.') && !t.contains("://") {
         return format!("https://{t}");
     }
-    format!("{}{}", search_prefix(engine), encode_component(t))
+    search_url(engine, custom_template, t)
+}
+
+/// Monta a URL de busca. Com mecanismo "custom" e template preenchido,
+/// `{query}` é substituído (ou o termo codificado é anexado ao fim).
+pub fn search_url(engine: &str, custom_template: &str, query: &str) -> String {
+    let q = encode_component(query);
+    if engine == "custom" && !custom_template.trim().is_empty() {
+        let t = custom_template.trim();
+        if t.contains("{query}") {
+            return t.replace("{query}", &q);
+        }
+        return format!("{t}{q}");
+    }
+    format!("{}{}", search_prefix(engine), q)
 }
 
 /// Aceita somente http/https com host não-vazio, sem espaços/controles, dentro
@@ -110,6 +128,28 @@ mod tests {
         assert_eq!(
             normalize_with_engine("rust", "desconhecido"),
             "https://www.google.com/search?q=rust"
+        );
+    }
+
+    #[test]
+    fn busca_personalizada() {
+        assert_eq!(
+            normalize_with_engine_custom("rust lang", "custom", "https://ex.com/?q={query}"),
+            "https://ex.com/?q=rust%20lang"
+        );
+        assert_eq!(
+            normalize_with_engine_custom("rust", "custom", "https://ex.com/?q="),
+            "https://ex.com/?q=rust"
+        );
+        // custom vazio cai para o Google
+        assert_eq!(
+            normalize_with_engine_custom("rust", "custom", ""),
+            "https://www.google.com/search?q=rust"
+        );
+        // URL digitada não vira busca
+        assert_eq!(
+            normalize_with_engine_custom("github.com", "custom", "https://ex.com/?q={query}"),
+            "https://github.com"
         );
     }
 
