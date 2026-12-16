@@ -15,6 +15,7 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
 <title>Nova aba</title>
 <meta name="description" content="Página inicial do Prism Browser: busca, atalhos e visitados recentemente.">
 <style>
+/* Hallmark stamp — surface: absolute; posture: restrained; nav: top bar; footer: privacy note; hero: centred search; theme: by request (minimal dark) */
   :root{
     --bg:#0f1115;
     --panel:#161921;
@@ -28,6 +29,27 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
     --radius-pill:999px;
     --radius-tile:14px;
     --shadow:0 8px 24px rgba(0,0,0,.35);
+    --accent-dark:#e85a2f;
+    --accent-glow:rgba(255,106,61,.35);
+    --accent-glow-soft:rgba(255,106,61,.25);
+    --on-accent:#fff6f1;
+    --brand-google:#4285F4;
+    --brand-google-red:#EA4335;
+    --brand-google-green:#34A853;
+    --brand-google-yellow:#FBBC05;
+    --brand-youtube:#FF0000;
+    --brand-github:#24292F;
+    --brand-wiki:#202F3E;
+    --brand-brave:#FB542B;
+    --brand-ddg:#DE5833;
+    --brand-bing:#00A4EF;
+    --brand-amazon:#FF9900;
+    --brand-netflix:#E50914;
+    --brand-spotify:#1DB954;
+    --brand-instagram:#C13584;
+    --brand-x:#E8EAED;
+    --brand-reddit:#FF4500;
+    --brand-discord:#5865F2;
   }
   *{box-sizing:border-box}
   html,body{overflow-x:clip}
@@ -36,7 +58,7 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
   button{font-family:inherit;border:0;background:transparent;cursor:pointer}
   button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   button:active{transform:translateY(1px)}
-  button:disabled{opacity:.55;cursor:not-allowed}
+  button:disabled{opacity:.55;background:var(--panel);color:var(--muted);cursor:not-allowed}
   .top{display:flex;justify-content:space-between;align-items:center;padding:16px 24px}
   .brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;color:var(--muted);letter-spacing:.3px;text-transform:uppercase}
   .brand svg{width:18px;height:18px;color:var(--accent)}
@@ -48,7 +70,7 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
   .hero{display:flex;align-items:center;gap:14px}
   .logo{display:grid;place-items:center;width:40px;height:40px;color:var(--accent)}
   .logo svg{width:28px;height:28px}
-  h1{font-size:26px;font-weight:700;margin:0;letter-spacing:-.3px}
+  h1{font-size:26px;font-weight:700;margin:0;letter-spacing:-.3px;text-wrap:balance}
   #clock{margin:10px 0 0;color:var(--muted);font-size:13px;letter-spacing:.2px}
   form{display:flex;gap:10px;width:min(700px,92vw);margin-top:34px}
   select{height:52px;padding:0 18px;border-radius:var(--radius-pill);border:1px solid var(--border);
@@ -57,16 +79,15 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
     background:var(--panel);color:var(--text);font-size:16px;outline:none}
   input::placeholder{color:var(--muted)}
   input:focus{background:var(--panel-hover)}
-  button.go{height:52px;padding:0 28px;border-radius:var(--radius-pill);background:linear-gradient(135deg,#ff6a3d,#e85a2f);
-    color:#fff;font-size:15px;font-weight:700;box-shadow:0 4px 12px rgba(255,106,61,.35)}
+  button.go{height:52px;padding:0 28px;border-radius:var(--radius-pill);background:linear-gradient(135deg,var(--accent),var(--accent-dark));
+    color:var(--on-accent);font-size:15px;font-weight:700;box-shadow:0 4px 12px var(--accent-glow)}
   button.go:hover{filter:brightness(1.05)}
   button.go:active{transform:none}
   .grid{display:flex;gap:16px;margin-top:44px;flex-wrap:wrap;justify-content:center}
   .tile{display:flex;flex-direction:column;align-items:center;gap:10px;width:68px;height:80px;background:var(--panel);
     border:1px solid var(--border);border-radius:var(--radius-tile);color:var(--muted);font-size:11.5px;
-    padding-top:10px;padding-bottom:6px;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease;
-    box-shadow:var(--shadow)}
-  .tile:hover{transform:translateY(-2px);border-color:var(--accent);box-shadow:0 12px 28px rgba(255,106,61,.25)}
+    padding-top:10px;padding-bottom:6px;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+  .tile:hover{transform:translateY(-2px);border-color:var(--accent);box-shadow:0 12px 28px var(--accent-glow-soft)}
   .tile:active{transform:translateY(0)}
   .tile .ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:var(--panel-hover);
     border:1px solid var(--border);transition:background-color .15s ease}
@@ -119,21 +140,21 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
     <button class="go" type="submit">Buscar</button>
   </form>
   <div class="grid">
-    <button class="tile" data-url="https://www.google.com"><span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2c5.5 0 10 4.5 10 10s-4.5 10-10 10S2 17.5 2 12 6.5 2 12 2zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16z" fill="#4285F4"/><path d="M12 5a7 7 0 0 1 7 7h-4a3 3 0 0 0-3-3zm0 0" fill="#EA4335"/><path d="M12 12a7 7 0 0 1-7 7v-4a3 3 0 0 1 3-3zm0 0" fill="#34A853"/><path d="M12 19a7 7 0 0 1-7-7h4a3 3 0 0 0 3 3z" fill="#FBBC05"/></svg></span>Google</button>
-    <button class="tile" data-url="https://www.youtube.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#FF0000"><path d="M10 15L15.2 12l-5.2-3V15zM20 4.4C19.4 2 15 2 10 2 5 2 3 4.4 3 7.8v8.4c0 3.4 2 5.8 7 5.8 5 0 7-2.4 7-5.8V7.8c0-3.4-2-5.8-7-5.8z"/></svg></span>YouTube</button>
-    <button class="tile" data-url="https://github.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#24292F"><path d="M12 0c-6.6 0-12 5.4-12 12 0 5.3 3.4 9.8 8.2 11.4 0.6 0.1 0.8-0.2 0.8-0.4 0-0.2 0-0.9 0-1.7 0-0.4 0-0.8 0-1.2-0.2 0-0.4 0-0.6 0-0.8-2.6 0.3-3.2-1.2-3.2-1.2s-0.8-2-0.8-2-0.6-1.5-0.6-1.5c-0.5-0.3-1.2-0.4-1.2-0.4-1 0.1 0.6 1 0.6 1 1 1.5 1.5 1 1.5 1 0.8 1.5 2.2 1.1 2.8 0.9 0.1-0.7 0.4-1.3 0.8-1.6-2.2-0.3-4.4-1.1-4.4-5 0-1.1 0.4-2.1 1.1-2.8-0.1-0.3-0.5-1.4 0-2.8 0 0 0.9-0.3 3 1.1a12 12 0 0 1 3-0.4c1 0 2 0.1 3 0.1 1 0 2-0.1 3-0.1 2 0 4 0.2 4 0.2 0.5 1.4 0.1 2.8 0 2.8-0.5 0-0.9-0.2-0.9-0.2 0.6 0.4 1 0.8 1.6 0.8 0.4 0 0.8-0.2 1.2-0.4C18.6 21.8 22 17.4 22 12.2 22 7.4 17.4 2.6 12 2.6z"/></svg></span>GitHub</button>
-    <button class="tile" data-url="https://pt.wikipedia.org"><span class="ic"><svg viewBox="0 0 24 24" fill="#202F3E"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M8 16a2 2 0 0 1-2-2v-4a2 2 0 0 1 4 0v4a2 2 0 0 1-2 2zM16 16a2 2 0 0 0-2-2v-4a2 2 0 0 0-4 0v4a2 2 0 0 0 4-2v4a2 2 0 0 0 2 2zM10 14a2 2 0 0 0 2-2h4a2 2 0 0 0 0-4h-4a2 2 0 0 0-2 2z"/></svg></span>Wikipedia</button>
-    <button class="tile" data-url="https://mail.google.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#EA4335"><path d="M22 6c0-1.1-0.9-2-2-2H4c-1.1 0-2 0.9-2 2v12c0 1.1 0.9 2 2 2h16c1.1 0 2-0.9 2-2V6zM2 12.2L12 4l10 8.2L12 20z"/><path d="M20 8.2L12 13l-8-4.8z" fill="none" stroke="#EA4335" stroke-width="2"/></svg></span>Gmail</button>
-    <button class="tile" data-url="https://search.brave.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#FB542B"><path d="M12 2C7.6 2 4 5.6 4 10c0 4 3.4 7.3 7.6 8.1V12c0-1.1 0.9-2 2-2s2 0.9 2 2v6.1c4.2-0.8 7.6-4.1 7.6-8.1 0-4.4-3.6-8-8-8z"/></svg></span>Brave</button>
-    <button class="tile" data-url="https://duckduckgo.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#DE5833"><path d="M20 12c0 4.4-3.6 8-8 8s-8-3.6-8-8 3.6-8 8-8 8 3.6 8 8zm-7 0c0-2.2-1.8-4-4-4s-4 1.8-4 4 1.8 4 4 4 4-1.8 4-4z"/></svg></span>DuckDuckGo</button>
-    <button class="tile" data-url="https://www.bing.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#00A4EF"><path d="M12 2c5.5 0 10 4.5 10 10s-4.5 10-10 10S2 17.5 2 12 6.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M12 6a6 6 0 0 0-6 6v4a6 6 0 0 0 12 0v-4a6 6 0 0 0-6-6z"/></svg></span>Bing</button>
-    <button class="tile" data-url="https://www.amazon.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#FF9900"><path d="M3 12a9 9 0 0 1 18 0c0 5-3.5 9-8 9s-8-4-8-9zM13 20L9 16l4-4 4 4z"/></svg></span>Amazon</button>
-    <button class="tile" data-url="https://www.netflix.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#E50914"><path d="M22 6c0-1.1-0.9-2-2-2H4c-1.1 0-2 0.9-2 2v12c0 1.1 0.9 2 2 2h16c1.1 0 2-0.9 2-2V6zM4 8h16v8H4z"/></svg></span>Netflix</button>
-    <button class="tile" data-url="https://open.spotify.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#1DB954"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M10 13a3 3 0 0 1 3-3v6a3 3 0 0 1-3-3zm4 0a3 3 0 0 0-3-3v6a3 3 0 0 0 3-3z"/></svg></span>Spotify</button>
-    <button class="tile" data-url="https://www.instagram.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#C13584"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8zm0-12a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 4a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3z"/><circle cx="12" cy="10" r="1" fill="#fff"/></svg></span>Instagram</button>
-    <button class="tile" data-url="https://x.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#000"><path d="M18.2 4.4c-1.7 0.7-3.4 1.2-5.2 1.6 0.7-0.4 1.4-1 1.9-1.7-0.6 0.4-1.4 0.6-2.2 0.6-1.6 0-2.9-1.3-2.9-2.9 0-0.2 0-0.5 0.1-0.7-1-0.2-2-0.6-3-1 0.1 0 0.3 0.1 0.4 0.3C7 5.8 9.6 8 13 8c-0.8 0-1.6-0.2-2.2-0.6 0.4 0.7 1.2 1.2 2.1 1.3C11 13.5 7.5 14 4 14c0-0.2 0-0.5 0.1-0.7 0.3 0.5 0.7 1 1.2 1.3C4.8 16 4 16.6 4 16.6c0-0.2 0-0.4 0.1-0.7 0.5 0.1 1 0.2 1.5 0.2c-1-0.7-1.7-1.9-1.7-3.1 0-0.7 0.2-1.3 0.5-1.9 0.1-0.2 0.2-0.4 0.3-0.6-0.1 0-0.2 0.1-0.2 0.1 0 0.6 0.2 1.2 0.6 1.6-0.6-0.2-1.2-0.5-1.7-0.9 0 0 0.1 0 0.2 0.1c0.9 0.8 2 1.3 3.2 1.3C4.3 20.1 2.8 20 1.5 20c0.2 0 0.4 0 0.6 0.1c-0.7 0.4-1.5 0.7-2.3 0.7C0.3 20 0 19.7 0 19.3c0-0.4 0.1-0.7 0.2-1 0.7 0.8 1.6 1.3 2.6 1.3 0-0.2 0-0.5 0.1-0.7 0.3 0.5 0.7 1 1.2 1.3"/></svg></span>X</button>
-    <button class="tile" data-url="https://www.reddit.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#FF4500"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M8 13a2 2 0 0 1-2-2v-2a2 2 0 0 1 4 0v2a2 2 0 0 1-2 2zm8 0a2 2 0 0 0-2-2v-2a2 2 0 0 0-4 0v2a2 2 0 0 0 4-2zm-4-4a4 4 0 0 0-4 4v2a4 4 0 0 0 8 0v-2a4 4 0 0 0-4-4z"/></svg></span>Reddit</button>
-    <button class="tile" data-url="https://discord.com"><span class="ic"><svg viewBox="0 0 24 24" fill="#5865F2"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M9 12a3 3 0 0 1-3-3v-3a3 3 0 0 1 6 0v3a3 3 0 0 1-3 3zM15 12a3 3 0 0 1-3-3v-3a3 3 0 0 1 6 0v3a3 3 0 0 1-3 3z"/></svg></span>Discord</button>
+    <button class="tile" data-url="https://www.google.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M12 2c5.5 0 10 4.5 10 10s-4.5 10-10 10S2 17.5 2 12 6.5 2 12 2zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16z" fill="var(--brand-google)"/><path d="M12 5a7 7 0 0 1 7 7h-4a3 3 0 0 0-3-3zm0 0" fill="var(--brand-google-red)"/><path d="M12 12a7 7 0 0 1-7 7v-4a3 3 0 0 1 3-3zm0 0" fill="var(--brand-google-green)"/><path d="M12 19a7 7 0 0 1-7-7h4a3 3 0 0 0 3 3z" fill="var(--brand-google-yellow)"/></svg></span>Google</button>
+    <button class="tile" data-url="https://www.youtube.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-youtube)"><path d="M10 15L15.2 12l-5.2-3V15zM20 4.4C19.4 2 15 2 10 2 5 2 3 4.4 3 7.8v8.4c0 3.4 2 5.8 7 5.8 5 0 7-2.4 7-5.8V7.8c0-3.4-2-5.8-7-5.8z"/></svg></span>YouTube</button>
+    <button class="tile" data-url="https://github.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-github)"><path d="M12 0c-6.6 0-12 5.4-12 12 0 5.3 3.4 9.8 8.2 11.4 0.6 0.1 0.8-0.2 0.8-0.4 0-0.2 0-0.9 0-1.7 0-0.4 0-0.8 0-1.2-0.2 0-0.4 0-0.6 0-0.8-2.6 0.3-3.2-1.2-3.2-1.2s-0.8-2-0.8-2-0.6-1.5-0.6-1.5c-0.5-0.3-1.2-0.4-1.2-0.4-1 0.1 0.6 1 0.6 1 1 1.5 1.5 1 1.5 1 0.8 1.5 2.2 1.1 2.8 0.9 0.1-0.7 0.4-1.3 0.8-1.6-2.2-0.3-4.4-1.1-4.4-5 0-1.1 0.4-2.1 1.1-2.8-0.1-0.3-0.5-1.4 0-2.8 0 0 0.9-0.3 3 1.1a12 12 0 0 1 3-0.4c1 0 2 0.1 3 0.1 1 0 2-0.1 3-0.1 2 0 4 0.2 4 0.2 0.5 1.4 0.1 2.8 0 2.8-0.5 0-0.9-0.2-0.9-0.2 0.6 0.4 1 0.8 1.6 0.8 0.4 0 0.8-0.2 1.2-0.4C18.6 21.8 22 17.4 22 12.2 22 7.4 17.4 2.6 12 2.6z"/></svg></span>GitHub</button>
+    <button class="tile" data-url="https://pt.wikipedia.org"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-wiki)"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M8 16a2 2 0 0 1-2-2v-4a2 2 0 0 1 4 0v4a2 2 0 0 1-2 2zM16 16a2 2 0 0 0-2-2v-4a2 2 0 0 0-4 0v4a2 2 0 0 0 4-2v4a2 2 0 0 0 2 2zM10 14a2 2 0 0 0 2-2h4a2 2 0 0 0 0-4h-4a2 2 0 0 0-2 2z"/></svg></span>Wikipedia</button>
+    <button class="tile" data-url="https://mail.google.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-google-red)"><path d="M22 6c0-1.1-0.9-2-2-2H4c-1.1 0-2 0.9-2 2v12c0 1.1 0.9 2 2 2h16c1.1 0 2-0.9 2-2V6zM2 12.2L12 4l10 8.2L12 20z"/><path d="M20 8.2L12 13l-8-4.8z" fill="none" stroke="var(--brand-google-red)" stroke-width="2"/></svg></span>Gmail</button>
+    <button class="tile" data-url="https://search.brave.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-brave)"><path d="M12 2C7.6 2 4 5.6 4 10c0 4 3.4 7.3 7.6 8.1V12c0-1.1 0.9-2 2-2s2 0.9 2 2v6.1c4.2-0.8 7.6-4.1 7.6-8.1 0-4.4-3.6-8-8-8z"/></svg></span>Brave</button>
+    <button class="tile" data-url="https://duckduckgo.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-ddg)"><path d="M20 12c0 4.4-3.6 8-8 8s-8-3.6-8-8 3.6-8 8-8 8 3.6 8 8zm-7 0c0-2.2-1.8-4-4-4s-4 1.8-4 4 1.8 4 4 4 4-1.8 4-4z"/></svg></span>DuckDuckGo</button>
+    <button class="tile" data-url="https://www.bing.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-bing)"><path d="M12 2c5.5 0 10 4.5 10 10s-4.5 10-10 10S2 17.5 2 12 6.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M12 6a6 6 0 0 0-6 6v4a6 6 0 0 0 12 0v-4a6 6 0 0 0-6-6z"/></svg></span>Bing</button>
+    <button class="tile" data-url="https://www.amazon.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-amazon)"><path d="M3 12a9 9 0 0 1 18 0c0 5-3.5 9-8 9s-8-4-8-9zM13 20L9 16l4-4 4 4z"/></svg></span>Amazon</button>
+    <button class="tile" data-url="https://www.netflix.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-netflix)"><path d="M22 6c0-1.1-0.9-2-2-2H4c-1.1 0-2 0.9-2 2v12c0 1.1 0.9 2 2 2h16c1.1 0 2-0.9 2-2V6zM4 8h16v8H4z"/></svg></span>Netflix</button>
+    <button class="tile" data-url="https://open.spotify.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-spotify)"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M10 13a3 3 0 0 1 3-3v6a3 3 0 0 1-3-3zm4 0a3 3 0 0 0-3-3v6a3 3 0 0 0 3-3z"/></svg></span>Spotify</button>
+    <button class="tile" data-url="https://www.instagram.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-instagram)"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8zm0-12a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 4a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3z"/><circle cx="12" cy="10" r="1" fill="var(--text)"/></svg></span>Instagram</button>
+    <button class="tile" data-url="https://x.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-x)"><path d="M18.2 4.4c-1.7 0.7-3.4 1.2-5.2 1.6 0.7-0.4 1.4-1 1.9-1.7-0.6 0.4-1.4 0.6-2.2 0.6-1.6 0-2.9-1.3-2.9-2.9 0-0.2 0-0.5 0.1-0.7-1-0.2-2-0.6-3-1 0.1 0 0.3 0.1 0.4 0.3C7 5.8 9.6 8 13 8c-0.8 0-1.6-0.2-2.2-0.6 0.4 0.7 1.2 1.2 2.1 1.3C11 13.5 7.5 14 4 14c0-0.2 0-0.5 0.1-0.7 0.3 0.5 0.7 1 1.2 1.3C4.8 16 4 16.6 4 16.6c0-0.2 0-0.4 0.1-0.7 0.5 0.1 1 0.2 1.5 0.2c-1-0.7-1.7-1.9-1.7-3.1 0-0.7 0.2-1.3 0.5-1.9 0.1-0.2 0.2-0.4 0.3-0.6-0.1 0-0.2 0.1-0.2 0.1 0 0.6 0.2 1.2 0.6 1.6-0.6-0.2-1.2-0.5-1.7-0.9 0 0 0.1 0 0.2 0.1c0.9 0.8 2 1.3 3.2 1.3C4.3 20.1 2.8 20 1.5 20c0.2 0 0.4 0 0.6 0.1c-0.7 0.4-1.5 0.7-2.3 0.7C0.3 20 0 19.7 0 19.3c0-0.4 0.1-0.7 0.2-1 0.7 0.8 1.6 1.3 2.6 1.3 0-0.2 0-0.5 0.1-0.7 0.3 0.5 0.7 1 1.2 1.3"/></svg></span>X</button>
+    <button class="tile" data-url="https://www.reddit.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-reddit)"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M8 13a2 2 0 0 1-2-2v-2a2 2 0 0 1 4 0v2a2 2 0 0 1-2 2zm8 0a2 2 0 0 0-2-2v-2a2 2 0 0 0-4 0v2a2 2 0 0 0 4-2zm-4-4a4 4 0 0 0-4 4v2a4 4 0 0 0 8 0v-2a4 4 0 0 0-4-4z"/></svg></span>Reddit</button>
+    <button class="tile" data-url="https://discord.com"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="var(--brand-discord)"><path d="M12 2C7.6 2 4 5.6 4 10s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8zm0 16c-4.4 0-8-3.6-8-8s3.6-8 8-8 8 3.6 8 8-3.6 8-8 8z"/><path d="M9 12a3 3 0 0 1-3-3v-3a3 3 0 0 1 6 0v3a3 3 0 0 1-3 3zM15 12a3 3 0 0 1-3-3v-3a3 3 0 0 1 6 0v3a3 3 0 0 1-3 3z"/></svg></span>Discord</button>
   </div>
   <section id="recentsWrap"><h2>Visitados recentemente</h2><div id="recents"></div></section>
 </main>

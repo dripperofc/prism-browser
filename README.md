@@ -147,6 +147,10 @@ estatísticas por perfil, isolamento no SQLite, migração legada, bounds de DPI
   Wry: a lista mostra estado (iniciando/concluído/falhou), sem barra de progresso.
 - O prompt de permissão é assíncrono por limitação da API síncrona do Wry:
   o pedido é negado, aparece no painel, e vale a partir do próximo pedido do site.
+- DNT: o WebView2 não injeta header em subrecursos — o sinal vai como header
+  `DNT: 1` na navegação do documento e via `navigator.doNotTrack` nas páginas.
+  Bloqueio de cookies de terceiros cancela subrecursos cross-site que **trazem**
+  o header `Cookie` (o host não consegue remover o header — cancela a requisição).
 
 ## Licença
 
@@ -284,6 +288,10 @@ stats, SQLite isolation, legacy migration, DPI bounds).
 - Wry's download handlers expose no progress/pause: the list shows state only.
 - Permission prompts are asynchronous by necessity (the Wry handler is synchronous):
   requests are denied, queued in the panel, and apply from the site's next request.
+- DNT: WebView2 cannot inject headers into subresource requests — the signal goes
+  as a `DNT: 1` header on document navigation plus `navigator.doNotTrack` in pages.
+  Third-party cookie blocking cancels cross-site subresource requests that **carry**
+  a `Cookie` header (the host cannot strip headers — it cancels the request).
 
 ## License
 

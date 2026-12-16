@@ -3,6 +3,7 @@
 //! requisição para o `RequestFilter` (shields.rs) e aplicar o veredito.
 //! Nenhum outro módulo do projeto deve importar tipos COM da WebView2.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -49,12 +50,55 @@ fn ler_uri(
     Some(s)
 }
 
+/// Configuração viva da interceptação (lida a cada requisição; mudar a
+/// configuração nas Settings vale para as abas já abertas).
+pub struct InterceptConfig {
+    pub block_third_party_cookies: Arc<AtomicBool>,
+    /// URL do documento principal da aba (para decidir o que é "terceiro").
+    pub top_url: Arc<dyn Fn() -> String + Send + Sync + 'static>,
+}
+
+/// Domínio-base aproximado: últimos dois rótulos (`cdn.site.com` → `site.com`).
+fn dominio_base(host: &str) -> String {
+    let partes: Vec<&str> = host.split('.').collect();
+    if partes.len() <= 2 {
+        host.to_string()
+    } else {
+        format!("{}.{}", partes[partes.len() - 2], partes[partes.len() - 1])
+    }
+}
+
+/// Verdadeiro quando `url` é de outro domínio que não o da página principal
+/// (subdomínios do mesmo domínio-base contam como primeiro — escopo de cookie).
+pub fn eh_terceiro(url: &str, top_url: &str) -> bool {
+    let h = crate::permissions::host_of(url);
+    let t = crate::permissions::host_of(top_url);
+    if h.is_empty() || t.is_empty() {
+        return false;
+    }
+    dominio_base(&h) != dominio_base(&t)
+}
+
+fn ler_cookie_presente(
+    req: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest,
+) -> bool {
+    // Contains (sem PWSTR/liberação manual) — GetHeader com free manual dentro
+    // do callback travou a navegação na prova com cookie presente.
+    let Ok(headers) = (unsafe { req.Headers() }) else {
+        return false;
+    };
+    let nome = HSTRING::from("Cookie");
+    let mut presente = windows::core::BOOL(0);
+    unsafe { headers.Contains(&nome, &mut presente) }.is_ok() && presente.as_bool()
+}
+
 pub fn register_interception(
     webview: &ICoreWebView2,
     env: &ICoreWebView2Environment,
     profile: Profile,
     filter: Arc<dyn RequestFilter>,
     stats: Arc<InterceptStats>,
+    cfg: InterceptConfig,
 ) {
     let env2 = env.clone();
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
@@ -62,7 +106,15 @@ pub fn register_interception(
         if let Some(args) = args {
             if let Ok(req) = unsafe { args.Request() } {
                 if let Some(uri) = ler_uri(&req) {
-                    let bloqueada = matches!(filter.decide(&uri), Verdict::Block);
+                    let mut bloqueada = matches!(filter.decide(&uri), Verdict::Block);
+                    let mut motivo = if bloqueada { "filtro" } else { "" };
+                    if !bloqueada && cfg.block_third_party_cookies.load(Ordering::Relaxed) {
+                        let top = (cfg.top_url)();
+                        if eh_terceiro(&uri, &top) && ler_cookie_presente(&req) {
+                            bloqueada = true;
+                            motivo = "cookie-terceiros";
+                        }
+                    }
                     stats.record(profile, t0.elapsed().as_nanos() as u64, bloqueada);
                     if bloqueada {
                         if let Some(resp) = resposta_dummy(&env2) {
@@ -73,7 +125,7 @@ pub fn register_interception(
                         } else {
                             uri.clone()
                         };
-                        log(&format!("BLOQUEADO ({profile:?}): {alvo}"));
+                        log(&format!("BLOQUEADO ({profile:?}/{motivo}): {alvo}"));
                     }
                     return Ok(());
                 }
@@ -87,4 +139,31 @@ pub fn register_interception(
     let _ = unsafe {
         webview.AddWebResourceRequestedFilter(&curinga, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terceiro_so_quando_dominio_diferente() {
+        assert!(eh_terceiro(
+            "https://ads.tracker.com/p.js",
+            "https://news.site.com/"
+        ));
+        assert!(!eh_terceiro(
+            "https://news.site.com/app.js",
+            "https://news.site.com/"
+        ));
+        assert!(!eh_terceiro(
+            "https://cdn.site.com/app.js",
+            "https://www.site.com/"
+        )); // subdomínios relacionados
+        assert!(!eh_terceiro(
+            "https://site.com/app.js",
+            "https://www.site.com/"
+        ));
+        assert!(!eh_terceiro("https://x.com/a.js", "")); // sem página principal conhecida → não bloqueia
+        assert!(!eh_terceiro("about:blank", "https://x.com/"));
+    }
 }

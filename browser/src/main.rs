@@ -135,6 +135,8 @@ impl App {
         );
         manager.set_search_engine(settings.search_engine.clone());
         manager.set_search_custom(settings.search_custom_url.clone());
+        manager.set_dnt(settings.dnt);
+        manager.set_block_third_party_cookies(settings.block_third_party_cookies);
         manager.set_max_alive(settings.max_alive_tabs);
         manager.set_download_dir(settings.download_dir.clone());
         let dnt = settings.dnt;
@@ -1373,6 +1375,9 @@ impl eframe::App for App {
                     .set_search_engine(self.settings.search_engine.clone());
                 self.manager
                     .set_search_custom(self.settings.search_custom_url.clone());
+                self.manager.set_dnt(self.settings.dnt);
+                self.manager
+                    .set_block_third_party_cookies(self.settings.block_third_party_cookies);
                 self.manager.set_max_alive(self.settings.max_alive_tabs);
                 self.manager
                     .set_download_dir(self.settings.download_dir.clone());

@@ -107,6 +107,8 @@ pub struct WebViewManager {
     search_engine: String,
     search_custom: String,
     download_dir_cfg: Arc<Mutex<String>>,
+    dnt: Arc<std::sync::atomic::AtomicBool>,
+    block_third_party_cookies: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WebViewManager {
@@ -128,6 +130,8 @@ impl WebViewManager {
             search_engine: "brave".to_string(),
             search_custom: String::new(),
             download_dir_cfg: Arc::new(Mutex::new(String::new())),
+            dnt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            block_third_party_cookies: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -137,6 +141,15 @@ impl WebViewManager {
 
     pub fn set_search_custom(&mut self, template: String) {
         self.search_custom = template;
+    }
+
+    pub fn set_dnt(&self, v: bool) {
+        self.dnt.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_block_third_party_cookies(&self, v: bool) {
+        self.block_third_party_cookies
+            .store(v, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn set_max_alive(&mut self, n: usize) {
@@ -689,9 +702,26 @@ impl WebViewManager {
                 NewWindowResponse::Deny
             });
 
+        let dnt_ativo = self.dnt.load(std::sync::atomic::Ordering::Relaxed);
+        if dnt_ativo {
+            // Sinal DNT via JS (a API do host não injeta header em subrecursos).
+            b = b.with_initialization_script(
+                "try{Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1';},configurable:true});}catch(e){}",
+            );
+        }
+
         b = match destino {
             Destino::Start => b.with_html(START_HTML),
-            Destino::Url(u) => b.with_url(u),
+            Destino::Url(u) => {
+                if dnt_ativo {
+                    // Header DNT ao menos na navegação do documento principal.
+                    let mut h = http::HeaderMap::new();
+                    h.insert("dnt", http::HeaderValue::from_static("1"));
+                    b.with_url_and_headers(u, h)
+                } else {
+                    b.with_url(u)
+                }
+            }
         };
         if profile.is_private() {
             b = b.with_incognito(true);
@@ -700,12 +730,24 @@ impl WebViewManager {
         let wv = b.build_as_child(&*frame).expect("criar webview");
         let core: ICoreWebView2 = wv.webview();
         let env: ICoreWebView2Environment = wv.environment();
+        let shared_top = self.shared.clone();
+        let id_top = id.to_string();
         crate::platform::register_interception(
             &core,
             &env,
             profile,
             self.filter.clone(),
             self.stats.clone(),
+            crate::platform::InterceptConfig {
+                block_third_party_cookies: self.block_third_party_cookies.clone(),
+                top_url: Arc::new(move || {
+                    let s = shared_top.lock().unwrap();
+                    s.nav
+                        .get(&id_top)
+                        .map(|i| i.url.clone())
+                        .unwrap_or_default()
+                }),
+            },
         );
         wv
     }
