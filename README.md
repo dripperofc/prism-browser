@@ -1,0 +1,226 @@
+# Prism Browser
+
+> Navegador desktop para Windows feito em **Rust**, com foco em privacidade.
+> Inspirado no conceito do Brave, mas **sem nenhuma afiliação** com a Brave Software.
+
+![Home do Prism Browser](browser/home-nova.png)
+
+![Google carregado no Prism Browser](browser/google-run.png)
+
+---
+
+# Português (Brasil)
+
+## O que é
+
+O Prism Browser é um navegador em desenvolvimento ativo. A casca, a interface e os
+serviços são escritos em Rust; o motor web é o **WebView2** (Chromium do sistema,
+via Microsoft Edge WebView2 Runtime) acessado pela biblioteca `wry`, com uma camada
+nativa COM própria para interceptar requisições — porque o Wry, sozinho, não expõe
+essa interceptação (ver [`PLANO_ARQUITETURA.md`](PLANO_ARQUITETURA.md)).
+
+## Status atual: MVP navegável (Fase 1 inicial)
+
+Já funciona:
+
+- Abas com título da página: abrir, fechar, trocar — incluindo abas **privadas** (incognito real do WebView2)
+- Barra de endereço: endereço digitado ou busca (Google, DuckDuckGo ou Bing)
+- Voltar, avançar e recarregar
+- **Zoom por aba**: − / % / +, `Ctrl+−`, `Ctrl++` e `Ctrl+0` para redefinir, em níveis padrão de navegador
+- Histórico e favoritos persistidos localmente (arquivo `browser-data.json`, fora do Git)
+- Página inicial própria: busca, atalhos, visitados recentemente e estatísticas da sessão
+- Interceptação nativa de requisições registrada em toda aba (por enquanto bloqueia
+  só domínios de teste; as listas reais de anúncios/rastreadores são a Fase 2)
+- Isolamento entre perfil normal e privado **provado em teste** na Fase 0
+
+## Branches
+
+Cada branch tem uma responsabilidade. A única publicada inicialmente é a `main`.
+
+| Branch | Descrição | Estado |
+|---|---|---|
+| `main` | Branch principal e publicada. Contém o MVP navegável, o plano de arquitetura, o spike da Fase 0 e a documentação. Código novo entra por aqui após teste básico. | ✅ Ativa |
+| `fase-0-spike` | Snapshot isolado da prova arquitetural da Fase 0 (composição egui × WebView2, interceptação nativa, aba privada e init scripts), sem o produto. Hoje esse código está preservado em `spike-fase0/`; esta branch existe para congelar esse momento histórico. | 🗓️ Planejada |
+| `fase-2-shields` | Implementação do bloqueio de anúncios e rastreadores (EasyList/EasyPrivacy), exceções por site e painel estilo Shields. | 🗓️ Planejada |
+| `fase-4-fingerprint` | Anti-fingerprint: padronização da superfície exposta + ruído estável por sessão/origem, com níveis configuráveis. | 🗓️ Planejada |
+| `fase-5-vpn` | VPN: proxy só do navegador (Fase A) e integração WireGuard via embeddable-dll-service com kill-switch (Fase B). | 🗓️ Planejada |
+
+## Estrutura do repositório
+
+```
+.
+├─ README.md                  # este arquivo (português primeiro, inglês depois)
+├─ LICENSE                    # licença MIT
+├─ PLANO_ARQUITETURA.md       # arquitetura, decisões técnicas e roadmap Fases 0–7
+├─ browser/                   # o navegador (MVP navegável)
+│  ├─ src/main.rs             # casca eframe/egui, abas, endereço, zoom, interceptação COM
+│  ├─ Cargo.toml              # dependências Rust do navegador
+│  ├─ home-nova.png           # screenshot da página inicial
+│  ├─ google-run.png          # screenshot com o Google carregado
+│  └─ zoom-run.png            # screenshot do zoom a 175%
+└─ spike-fase0/               # prova de arquitetura descartável da Fase 0
+   ├─ RESULTADO_FASE0.md      # evidências, medições e veredito da Fase 0
+   └─ src/main.rs             # spike: egui×WebView2, abas, privada, interceptação, init script
+```
+
+## Como rodar
+
+Pré-requisitos:
+
+- **Rust** (`rustc`/`cargo`) instalado;
+- **WebView2 Runtime** — já vem com o Windows 10/11 atualizado
+  (o modo privado exige Runtime ≥ 101.0.1210.39).
+
+```powershell
+cd browser
+$env:CARGO_TARGET_DIR="$PWD\target"   # opcional: não herdar o target de outro projeto
+cargo run
+```
+
+Ou compile e execute o binário:
+
+```powershell
+cd browser
+cargo build
+.\target\debug\browser.exe
+```
+
+Para testes automatizados, o navegador aceita variáveis de ambiente:
+`BROWSER_AUTOTEST_URL` (abre direto num endereço), `BROWSER_AUTOTEST_ZOOM`
+(percentual de zoom inicial, ex.: `175`) e `BROWSER_QUIT_SECONDS`
+(encerra sozinho após N segundos, útil para capturar logs/screenshots).
+
+## Roadmap
+
+| Fase | Conteúdo | Estado |
+|---|---|---|
+| 0 | Prova arquitetural: composição egui × WebView2, interceptação nativa, privada isolada, init scripts | ✅ Concluída |
+| 1 | MVP navegável: abas, endereço, voltar/avançar, histórico, favoritos e zoom | 🟡 Em andamento |
+| 2 | Shields: EasyList/EasyPrivacy, exceções por site, estatísticas de bloqueio | ⬜ Planejada |
+| 3 | Privacidade: modo privado completo, isolamento de armazenamento, limpeza automática | ⬜ Planejada |
+| 4 | Anti-fingerprint: padronização + farbling estável por sessão | ⬜ Planejada |
+| 5 | VPN: proxy do navegador → WireGuard (embeddable-dll-service) com kill-switch | ⬜ Planejada |
+| 6 | Recursos avançados: extensões (avaliação), cofre de senhas, atualização automática, crash-report | ⬜ Planejada |
+| 7 | Distribuição: instalador, assinatura de código e updater | ⬜ Planejada |
+
+## Limitações conhecidas (honestas)
+
+- O motor é o WebView2 do sistema — não é um fork do Chromium nem o Servo.
+  A compatibilidade com sites é a do Edge/Chromium instalado.
+- Memória: cada aba roda em processos WebView2 separados. Medimos ~480 MB de
+  working set somado com 1 aba (Google) e ~520 MB com 3 abas na Fase 0.
+  A suspensão de abas (WebViewManager) está no plano por causa disso.
+- O bloqueio de anúncios/rastreadores com listas reais ainda não está ligado:
+  a interceptação existe, mas a lista atual só contém domínios de teste.
+- Anti-fingerprint sobre WebView2 tem teto: reduz a exposição, não promete
+  ficar invisível (detalhes no plano, §5.3).
+
+## Licença
+
+MIT — veja [`LICENSE`](LICENSE).
+
+---
+
+# English
+
+## What it is
+
+**Prism Browser** is a desktop browser for Windows, written in **Rust**, focused on
+privacy. It is inspired by the concept of Brave, but has **no affiliation** with
+Brave Software.
+
+The shell, UI and services are Rust; the web engine is the system **WebView2**
+(Chromium, via the Microsoft Edge WebView2 Runtime) accessed through the `wry`
+crate, plus a small native COM layer for request interception — because `wry`
+alone does not expose generic request interception (see
+[`PLANO_ARQUITETURA.md`](PLANO_ARQUITETURA.md), currently available in Portuguese).
+
+![Google loaded in Prism Browser](browser/google-run.png)
+
+## Current status: navigable MVP (initial Phase 1)
+
+Already working:
+
+- Tabs with page titles: open/close/switch — including **private** (incognito) tabs
+- Address bar: typed addresses or search (Google, DuckDuckGo or Bing)
+- Back / forward / reload
+- **Per-tab zoom**: − / % / +, `Ctrl+−`, `Ctrl++`, `Ctrl+0` to reset, standard browser levels
+- Locally persisted history and bookmarks (`browser-data.json`, git-ignored)
+- Custom home page: search, shortcuts, recently visited and session statistics
+- Native COM request interception registered on every tab (currently blocks only
+  test domains; real ad/tracker lists are Phase 2)
+- Normal/private profile isolation proven by an automated test run (Phase 0)
+
+## Branches
+
+Each branch has a single responsibility. Initially, only `main` is published.
+
+| Branch | Description | Status |
+|---|---|---|
+| `main` | Default, published branch. Contains the navigable MVP, architecture plan, Phase 0 spike and docs. New work lands here after a basic build test. | ✅ Active |
+| `fase-0-spike` | Isolated snapshot of the Phase 0 architectural spike (egui × WebView2 composition, native interception, private tab, init scripts), without the product. Today that code lives in `spike-fase0/`; this branch is meant to freeze that historical moment. | 🗓️ Planned |
+| `fase-2-shields` | Ad/tracker blocking (EasyList/EasyPrivacy), per-site exceptions and a Shields-style panel. | 🗓️ Planned |
+| `fase-4-fingerprint` | Anti-fingerprinting: standardize the exposed surface + session/origin-stable farbling, with configurable levels. | 🗓️ Planned |
+| `fase-5-vpn` | VPN: browser-only proxy (Phase A) and WireGuard via embeddable-dll-service with kill-switch (Phase B). | 🗓️ Planned |
+
+## Repository layout
+
+```
+.
+├─ README.md                  # this file (Portuguese first, English second)
+├─ LICENSE                    # MIT license
+├─ PLANO_ARQUITETURA.md       # architecture, technical decisions and Phases 0–7 roadmap (PT)
+├─ browser/                   # the browser (navigable MVP)
+│  ├─ src/main.rs             # eframe/egui shell, tabs, address bar, zoom, COM interception
+│  ├─ Cargo.toml              # browser Rust dependencies
+│  ├─ home-nova.png           # home page screenshot
+│  ├─ google-run.png          # screenshot with Google loaded
+│  └─ zoom-run.png            # screenshot at 175% zoom
+└─ spike-fase0/               # disposable Phase 0 architectural spike
+   ├─ RESULTADO_FASE0.md      # Phase 0 evidence, measurements and verdict (PT)
+   └─ src/main.rs             # spike: egui×WebView2, tabs, private mode, interception, init scripts
+```
+
+## Running it
+
+Requirements: **Rust** and the **WebView2 Runtime** (ships with up-to-date
+Windows 10/11; private mode needs Runtime ≥ 101.0.1210.39).
+
+```powershell
+cd browser
+$env:CARGO_TARGET_DIR="$PWD\target"   # optional: don't inherit another project's target dir
+cargo run
+```
+
+Automation hooks (used by our test runs): `BROWSER_AUTOTEST_URL` (open a URL
+directly), `BROWSER_AUTOTEST_ZOOM` (initial zoom percent, e.g. `175`) and
+`BROWSER_QUIT_SECONDS` (auto-exit after N seconds for log/screenshot capture).
+
+## Roadmap
+
+| Phase | Content | Status |
+|---|---|---|
+| 0 | Architectural proof: egui × WebView2 composition, native interception, isolated private mode, init scripts | ✅ Done |
+| 1 | Navigable MVP: tabs, address bar, back/forward, history, bookmarks, zoom | 🟡 In progress |
+| 2 | Shields: EasyList/EasyPrivacy, per-site exceptions, blocking stats | ⬜ Planned |
+| 3 | Privacy: full private mode, storage isolation, automatic data cleanup | ⬜ Planned |
+| 4 | Anti-fingerprinting: standardization + session-stable farbling | ⬜ Planned |
+| 5 | VPN: browser proxy → WireGuard (embeddable-dll-service) with kill-switch | ⬜ Planned |
+| 6 | Advanced: extensions (evaluation), password vault, auto-update, crash reports | ⬜ Planned |
+| 7 | Distribution: installer, code signing and updater | ⬜ Planned |
+
+## Known limitations (honest ones)
+
+- The engine is the system WebView2 — not a Chromium fork and not Servo.
+  Web compatibility is whatever the installed Edge/Chromium provides.
+- Memory: each tab runs in separate WebView2 processes. We measured ~480 MB of
+  summed working set with 1 tab (Google) and ~520 MB with 3 tabs in Phase 0.
+  Tab suspension (WebViewManager) is in the plan for this reason.
+- Real ad/tracker blocking lists are not enabled yet: interception exists, but
+  the current list only contains test domains.
+- Anti-fingerprinting on WebView2 has a ceiling: it reduces exposure; it does
+  not promise invisibility (details in the plan, §5.3).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
