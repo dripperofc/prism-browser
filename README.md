@@ -29,6 +29,9 @@ Já funciona:
 - **Zoom por aba**: − / % / +, `Ctrl+−`, `Ctrl++` e `Ctrl+0` para redefinir, em níveis padrão de navegador
 - **Suspensão de abas**: no máximo 6 WebViews vivas; as inativas são suspensas (LRU) e restauradas ao reativar, preservando URL e zoom
 - Atalhos: `Ctrl+T` nova aba, `Ctrl+W` fechar, `Ctrl+Tab` alternar, `Ctrl+L` focar o endereço
+- **Downloads**: salvar em pasta configurável (sem sobrescrever), aviso para arquivos perigosos, lista com abrir pasta/copiar endereço/remover; downloads privados ficam só na sessão
+- **Permissões por site**: pedidos sem decisão são negados e aparecem no painel Permissões (permitir/bloquear por site; privado só vale na sessão)
+- **Configurações persistidas** (mecanismo de busca, página inicial, pasta de downloads, máx. de abas vivas, restaurar sessão) e **restauração da sessão** normal ao abrir
 - Histórico e favoritos em **SQLite** (`%APPDATA%\Prism Browser\prism.db`), com migração automática do antigo `browser-data.json`; aba privada nunca grava nem lê esses dados
 - Página inicial própria: busca, atalhos, visitados recentemente e estatísticas da sessão
 - Interceptação nativa de requisições registrada em toda aba (por enquanto bloqueia
@@ -65,7 +68,10 @@ Cada branch tem uma responsabilidade. A única publicada inicialmente é a `main
 │  ├─ src/home.rs             # página inicial e dados injetados (privado sem recentes)
 │  ├─ src/metrics.rs          # memória/CPU do próprio processo
 │  ├─ src/profile.rs          # perfil Normal × Private (chave de toda decisão de privacidade)
-│  └─ src/zoom.rs             # escada de níveis de zoom
+│  ├─ src/zoom.rs             # escada de níveis de zoom
+│  ├─ src/settings.rs         # configurações persistidas (SQLite)
+│  ├─ src/downloads.rs        # nome/caminho único/risco de downloads
+│  └─ src/permissions.rs      # decisões de permissão por site + fila pendente
 │  ├─ Cargo.toml              # dependências Rust do navegador
 │  ├─ home-nova.png           # screenshot da página inicial
 │  ├─ google-run.png          # screenshot com o Google carregado
@@ -102,8 +108,9 @@ Para testes automatizados, o navegador aceita variáveis de ambiente:
 (percentual de zoom inicial, ex.: `175`), `BROWSER_AUTOTEST_ISOLATION=1`
 (prova de isolamento normal × privado, com veredito no log),
 `BROWSER_AUTOTEST_TABS=N` (cria N abas e exercita suspensão/restauração),
-`BROWSER_AUTOTEST_MAXIMIZE=1` (maximiza e restaura a janela) e
-`BROWSER_QUIT_SECONDS` (encerra sozinho após N segundos).
+`BROWSER_AUTOTEST_MAXIMIZE=1` (maximiza e restaura a janela),
+`BROWSER_AUTOTEST_DOWNLOAD=1` (+ `BROWSER_AUTOTEST_DOWNLOAD_URL`) dispara um
+download real de teste e `BROWSER_QUIT_SECONDS` (encerra sozinho após N segundos).
 
 Testes unitários: `cargo test` em `browser/` (16 testes — URLs/IPC, zoom,
 estatísticas por perfil, isolamento no SQLite, migração legada, bounds de DPI).
@@ -135,6 +142,10 @@ estatísticas por perfil, isolamento no SQLite, migração legada, bounds de DPI
 - DPI 125%/150%/200% e múltiplos monitores **ainda não foram testados** em
   hardware real (o cálculo de bounds é coberto por teste unitário; falta a
   prova visual nesses fatores/monitores).
+- Downloads via handlers do WebView2 não expõem progresso/pausa pela API do
+  Wry: a lista mostra estado (iniciando/concluído/falhou), sem barra de progresso.
+- O prompt de permissão é assíncrono por limitação da API síncrona do Wry:
+  o pedido é negado, aparece no painel, e vale a partir do próximo pedido do site.
 
 ## Licença
 
@@ -171,7 +182,10 @@ Already working:
 - Native COM request interception registered on every tab (currently blocks only
   test domains; real ad/tracker lists are Phase 2)
 - Normal/private profile isolation proven by automated test runs (Phase 0 + `BROWSER_AUTOTEST_ISOLATION=1`)
-- Tab suspension: at most 6 live WebViews; inactive tabs are suspended (LRU) and restored on activation
+- Tab suspension: at most 6 live WebViews (configurable); inactive tabs are suspended (LRU) and restored on activation
+- Downloads: configurable folder, no overwriting, dangerous-file warning, open-folder/copy-link/remove; private downloads are session-only
+- Per-site permissions panel (requests without a saved decision are denied and queued for your decision; private decisions are session-only)
+- Persisted settings (search engine, home page, download folder, live-tab limit, session restore) and normal-session restore on startup
 - JS→Rust bridge hardening: IPC accepts only `nav:<http(s) url>` from the home page, site permissions denied by default, `window.open` routed into the current tab after validation
 
 ## Branches
@@ -203,7 +217,11 @@ Each branch has a single responsibility. Initially, only `main` is published.
 │  ├─ src/home.rs             # home page and injected data (private gets no recents)
 │  ├─ src/metrics.rs          # own-process memory/CPU
 │  ├─ src/profile.rs          # Normal × Private profile (key of every privacy decision)
-│  └─ src/zoom.rs             # zoom level ladder
+│  ├─ src/zoom.rs             # zoom level ladder
+│  ├─ src/settings.rs         # persisted settings (SQLite)
+│  ├─ src/downloads.rs        # download naming/unique path/risk classification
+│  └─ src/permissions.rs      # per-site permission decisions + pending queue
+
 │  ├─ Cargo.toml              # browser Rust dependencies
 │  ├─ home-nova.png           # home page screenshot
 │  ├─ google-run.png          # screenshot with Google loaded
@@ -228,8 +246,9 @@ Automation hooks (used by our test runs): `BROWSER_AUTOTEST_URL` (open a URL
 directly), `BROWSER_AUTOTEST_ZOOM` (initial zoom percent, e.g. `175`),
 `BROWSER_AUTOTEST_ISOLATION=1` (normal×private isolation proof, verdict in log),
 `BROWSER_AUTOTEST_TABS=N` (creates N tabs; exercises suspension/restore),
-`BROWSER_AUTOTEST_MAXIMIZE=1` (maximizes/restores the window) and
-`BROWSER_QUIT_SECONDS` (auto-exit after N seconds for log/screenshot capture).
+`BROWSER_AUTOTEST_MAXIMIZE=1` (maximizes/restores the window),
+`BROWSER_AUTOTEST_DOWNLOAD=1` (+ `BROWSER_AUTOTEST_DOWNLOAD_URL`) triggers a real
+test download, and `BROWSER_QUIT_SECONDS` (auto-exit after N seconds).
 
 Unit tests: `cargo test` in `browser/` (16 tests — URLs/IPC, zoom, per-profile
 stats, SQLite isolation, legacy migration, DPI bounds).
@@ -260,6 +279,9 @@ stats, SQLite isolation, legacy migration, DPI bounds).
   not promise invisibility (details in the plan, §5.3).
 - DPI 125%/150%/200% and multi-monitor setups are **not yet tested on real
   hardware** (bounds math is unit-tested; visual proof on those factors/monitors is pending).
+- Wry's download handlers expose no progress/pause: the list shows state only.
+- Permission prompts are asynchronous by necessity (the Wry handler is synchronous):
+  requests are denied, queued in the panel, and apply from the site's next request.
 
 ## License
 

@@ -390,3 +390,48 @@ não intenções. (Commit `2044872` e seguintes.)
 3. Persistência: SQLite desde já; JSON só como legado migrado.
 4. Permissões: negar por padrão até existir UI de permissões (Fase 3).
 5. Limite de abas vivas: 6 (LRU) — revisável com medição de memória da árvore inteira.
+
+## 13. Fase A implementada (2026-12-16) — fundação de navegador completo
+
+Ordem de implementação do roadmap completo (§23 do documento-mestre do usuário):
+Fase A (fundação) → B (Shields) → C (experiência) → D (privacidade/segurança) →
+E (extensões) → F (recursos) → G (serviços/sync) → H (produção).
+Cada fase só avança com `cargo fmt/check/test` verdes + execução no Windows + commit.
+
+### Entregue na Fase A (com evidência)
+- **Downloads**: handlers reais do Wry (início/conclusão), pasta configurável ou
+  `%USERPROFILE%\Downloads`, caminho único sem sobrescrever, aviso por extensão
+  perigosa, lista (abrir pasta/copiar endereço/remover), persistência no SQLite;
+  privado só em memória. Provado: arquivo local via servidor com
+  `Content-Disposition` → iniciado/concluído, linha `completed` no DB, arquivo no disco.
+  Limite honesto: sem progresso/pausa (API do Wry não expõe).
+- **Permissões**: persistidas por (perfil, host, tipo); sem decisão → nega e enfileira
+  no painel (o handler síncrono não permite prompt modal sem travar a pump — decisão
+  vale do próximo pedido do site). Privado: memória da sessão apenas.
+- **Configurações**: mecanismo de busca, página inicial, pasta de downloads,
+  máx. de abas vivas, restaurar sessão — persistidas e aplicadas (janela ⚙).
+- **Sessão**: abas normais salvas (throttle 2s, sem sobrescrever com snapshot vazio
+  durante carregamento — bug achado e corrigido com teste de execução) e restauradas
+  na abertura (máx. 10). Privadas nunca entram.
+- **Histórico completo**: busca no painel, apagar entrada individual, limpar tudo.
+- **Favoritos completos**: pastas (criar/selecionar/agrupar), exportar/importar HTML
+  (formato Netscape, com diálogo do sistema).
+- **Suspensão/restauração**: LRU máx. configurável (2–20, padrão 6); restaura URL+zoom;
+  **não** preserva scroll/formulários (limite documentado).
+- **Banco versionado**: `user_version` 1→2 (settings/permissions/downloads/sessions +
+  `bookmarks.folder`), preservando dados v1 (teste).
+- **Testes de isolamento estendidos**: além de localStorage, cookie plantado no normal
+  **não** aparece na privada (`document.cookie` vazio + `cookies_for_url` = 0) —
+  `BROWSER_AUTOTEST_ISOLATION=1` → `PASS=true`. IndexedDB/cache: **não testados** ainda.
+- **Logs**: espelho em `%APPDATA%\Prism Browser\prism.log`; URLs de aba privada
+  são logadas só pelo host.
+
+### Testes desta fase
+`cargo fmt` limpo · `cargo test` **28/28** · build limpo ·
+execuções: Google (regressão), restauração de sessão (2 aberturas encadeadas),
+isolamento com cookie, download real (servidor local). DPI/multi-monitor visual: pendente.
+
+### Próxima fase
+**Fase B — Prism Shields**: parser EasyList/EasyPrivacy (subset documentado),
+motor no `shields.rs`/`platform.rs` existentes, cache/índices, exceções por site,
+painel com contadores reais e atualização de listas em background.
