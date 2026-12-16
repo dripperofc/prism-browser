@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Environment, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    ICoreWebView2, ICoreWebView2Environment, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 };
 use webview2_com::WebResourceRequestedEventHandler;
 use windows::core::{HSTRING, PWSTR};
@@ -17,7 +18,7 @@ use windows::Win32::UI::Shell::SHCreateMemStream;
 
 use crate::log;
 use crate::profile::Profile;
-use crate::shields::{InterceptStats, RequestFilter, Verdict};
+use crate::shields::{InterceptStats, RequestFilter, ResourceKind, Verdict};
 
 fn resposta_dummy(
     env: &ICoreWebView2Environment,
@@ -79,6 +80,27 @@ pub fn eh_terceiro(url: &str, top_url: &str) -> bool {
     dominio_base(&h) != dominio_base(&t)
 }
 
+/// Mapeia o contexto do recurso do WebView2 para o nosso ResourceKind.
+/// O enum é apenas repr-transparente; usamos o Debug formatado como chave.
+fn resource_kind_of(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequestedEventArgs,
+) -> Option<ResourceKind> {
+    let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT(0);
+    unsafe { args.ResourceContext(&mut ctx) }.ok()?;
+    // Valores do enum COREWEBVIEW2_WEB_RESOURCE_CONTEXT (bindings webview2-com-sys).
+    Some(match ctx.0 {
+        1 => ResourceKind::Document,
+        2 => ResourceKind::Stylesheet,
+        3 => ResourceKind::Image,
+        4 => ResourceKind::Media,
+        5 => ResourceKind::Font,
+        6 => ResourceKind::Script,
+        7 | 8 => ResourceKind::Xhr,
+        11 => ResourceKind::WebSocket,
+        _ => ResourceKind::Other,
+    })
+}
+
 fn ler_cookie_presente(
     req: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest,
 ) -> bool {
@@ -106,10 +128,13 @@ pub fn register_interception(
         if let Some(args) = args {
             if let Ok(req) = unsafe { args.Request() } {
                 if let Some(uri) = ler_uri(&req) {
-                    let mut bloqueada = matches!(filter.decide(&uri), Verdict::Block);
+                    let top = (cfg.top_url)();
+                    let mut bloqueada = matches!(
+                        filter.decide_ctx(&uri, &top, resource_kind_of(&args)),
+                        Verdict::Block
+                    );
                     let mut motivo = if bloqueada { "filtro" } else { "" };
                     if !bloqueada && cfg.block_third_party_cookies.load(Ordering::Relaxed) {
-                        let top = (cfg.top_url)();
                         if eh_terceiro(&uri, &top) && ler_cookie_presente(&req) {
                             bloqueada = true;
                             motivo = "cookie-terceiros";

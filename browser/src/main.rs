@@ -34,7 +34,7 @@ use eframe::egui;
 use metrics::{working_set_mb, ProcessMetrics};
 use profile::Profile;
 use serde::{Deserialize, Serialize};
-use shields::{InterceptStats, TestDomainFilter};
+use shields::{load_engine_from_texts, FilterEngine, InterceptStats, ShieldsFilter};
 use storage::Store;
 use webview_manager::{Destino, SharedState, WebViewManager};
 
@@ -68,10 +68,36 @@ struct SessionTab {
     title: String,
 }
 
+/// Monta o motor de filtros a partir das listas habilitadas no banco.
+fn engine_from_store(store: &Store) -> FilterEngine {
+    let textos: Vec<String> = store
+        .list_filter_lists()
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.enabled)
+        .filter_map(|m| match std::fs::read_to_string(&m.path) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                log(&format!("lista {} ilegível ({}): {e}", m.name, m.path));
+                None
+            }
+        })
+        .collect();
+    load_engine_from_texts(&textos)
+}
+
+fn filters_dir() -> std::path::PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("."));
+    base.join("Prism Browser").join("filters")
+}
+
 struct App {
     manager: WebViewManager,
     store: Arc<Store>,
     stats: Arc<InterceptStats>,
+    shields_filter: Arc<ShieldsFilter>,
     addr: String,
     show_hist: bool,
     show_fav: bool,
@@ -98,6 +124,8 @@ struct App {
     show_settings: bool,
     show_downloads: bool,
     show_perms: bool,
+    show_shields: bool,
+    shield_custom_url: String,
     hist_query: String,
     fav_folder: String,
     fav_new_folder: String,
@@ -139,12 +167,10 @@ impl App {
         let sessao_inicial = store.load_session(Profile::Normal).unwrap_or_default();
         let shared = Arc::new(Mutex::new(SharedState::default()));
         let stats = Arc::new(InterceptStats::new());
-        let mut manager = WebViewManager::new(
-            shared,
-            store.clone(),
-            Arc::new(TestDomainFilter),
-            stats.clone(),
-        );
+        let shields_filter = Arc::new(ShieldsFilter::new(engine_from_store(&store)));
+        shields_filter.set_exceptions(store.shields_exceptions().unwrap_or_default());
+        let filtro: Arc<dyn shields::RequestFilter> = shields_filter.clone();
+        let mut manager = WebViewManager::new(shared, store.clone(), filtro, stats.clone());
         manager.set_search_engine(settings.search_engine.clone());
         manager.set_search_custom(settings.search_custom_url.clone());
         manager.set_dnt(settings.dnt);
@@ -158,6 +184,7 @@ impl App {
             manager,
             store,
             stats,
+            shields_filter,
             addr: String::new(),
             show_hist: false,
             show_fav: false,
@@ -184,6 +211,8 @@ impl App {
             show_settings: false,
             show_downloads: false,
             show_perms: false,
+            show_shields: false,
+            shield_custom_url: String::new(),
             hist_query: String::new(),
             fav_folder: String::new(),
             fav_new_folder: String::new(),
@@ -206,6 +235,43 @@ impl App {
             last_session_check: None,
             tema_aplicado: String::new(),
         }
+    }
+
+    fn recarregar_shields(&self) {
+        self.shields_filter.reload(engine_from_store(&self.store));
+        self.shields_filter
+            .set_exceptions(self.store.shields_exceptions().unwrap_or_default());
+    }
+
+    fn baixar_lista(&self, nome: &str, url: &str) {
+        let slug: String = nome
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let slug = slug.trim_matches('-').to_string();
+        let dest = filters_dir().join(format!(
+            "{}.txt",
+            if slug.is_empty() { "lista" } else { &slug }
+        ));
+        let store = self.store.clone();
+        let filtro = self.shields_filter.clone();
+        let nome = nome.to_string();
+        let url = url.to_string();
+        log(&format!("baixando lista {nome} em segundo plano…"));
+        std::thread::spawn(move || match shields::download_filter_list(&url, &dest) {
+            Ok(count) => {
+                match store.upsert_filter_list(&nome, &url, &dest.to_string_lossy(), count) {
+                    Ok(_) => {
+                        let engine = engine_from_store(&store);
+                        filtro.reload(engine);
+                        log(&format!("lista {nome} atualizada: {count} regras"));
+                    }
+                    Err(e) => log(&format!("gravar lista {nome}: {e}")),
+                }
+            }
+            Err(e) => log(&format!("download da lista {nome} falhou: {e}")),
+        });
     }
 
     /// Favoritos do perfil normal com cache de 2s (evita SQL a cada frame,
@@ -776,10 +842,16 @@ impl eframe::App for App {
                         zoom_cmd = Some(1);
                     }
                     ui.separator();
-                    // Indicador de proteção (bloqueios da sessão).
+                    // Botão do Prism Shields (abre o painel com stats reais da sessão).
                     {
                         let (seen, blocked, _) = self.stats.snapshot(perfil_ativo);
-                        ui.label(format!("🛡 {blocked} bloqueados / {seen} vistos"));
+                        if ui
+                            .button(format!("🛡 {blocked} bloqueados / {seen} vistos"))
+                            .on_hover_text("Prism Shields")
+                            .clicked()
+                        {
+                            self.show_shields = !self.show_shields;
+                        }
                     }
                     ui.separator();
                     // Barra de progresso de carregamento da aba ativa.
@@ -1352,6 +1424,123 @@ impl eframe::App for App {
                 self.show_bookmarks_bar = self.settings.show_bookmarks_bar;
                 log("configurações salvas");
             }
+        }
+
+        // ---- Prism Shields ----
+        let mut alternar_excecao_site = false;
+        let mut baixar_lista: Option<(String, String)> = None;
+        let mut lista_toggle: Option<(i64, bool)> = None;
+        let mut lista_apagar: Option<i64> = None;
+        if self.show_shields {
+            let (seen, blocked, avg_us) = self.stats.snapshot(perfil_ativo);
+            let host_atual = permissions::host_of(&url_ativa_snap);
+            let excecoes = self.store.shields_exceptions().unwrap_or_default();
+            let site_excecao = !host_atual.is_empty() && excecoes.contains(&host_atual);
+            let total_regras = self.shields_filter.engine.read().unwrap().rule_count();
+            let listas = self.store.list_filter_lists().unwrap_or_default();
+            egui::Window::new("Prism Shields")
+                .open(&mut self.show_shields)
+                .show(ctx, |ui| {
+                    ui.label(format!("Site atual: {}", if host_atual.is_empty() { "—" } else { &host_atual }));
+                    ui.label(format!(
+                        "Requisições verificadas: {seen} · bloqueadas: {blocked} ({avg_us:.0}µs/decisão)"
+                    ));
+                    ui.label(format!("Regras carregadas: {total_regras}"));
+                    if ui
+                        .button(if site_excecao {
+                            "Reativar proteção neste site"
+                        } else {
+                            "Desativar proteção neste site"
+                        })
+                        .clicked()
+                    {
+                        alternar_excecao_site = true;
+                    }
+                    ui.separator();
+                    ui.heading("Listas de filtros");
+                    if listas.is_empty() {
+                        ui.label("Nenhuma lista baixada ainda (só domínios de teste bloqueiam).");
+                    }
+                    for m in &listas {
+                        ui.horizontal(|ui| {
+                            let mut en = m.enabled;
+                            if ui.checkbox(&mut en, "").changed() {
+                                lista_toggle = Some((m.id, en));
+                            }
+                            ui.label(format!("{} ({} regras)", m.name, m.rule_count));
+                            if ui.button("Apagar").clicked() {
+                                lista_apagar = Some(m.id);
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Baixar EasyList").clicked() {
+                            baixar_lista = Some((
+                                "EasyList".to_string(),
+                                "https://easylist.to/easylist/easylist.txt".to_string(),
+                            ));
+                        }
+                        if ui.button("Baixar EasyPrivacy").clicked() {
+                            baixar_lista = Some((
+                                "EasyPrivacy".to_string(),
+                                "https://easylist.to/easylist/easyprivacy.txt".to_string(),
+                            ));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.shield_custom_url)
+                                .hint_text("URL de lista personalizada")
+                                .desired_width(260.0),
+                        );
+                        if ui.button("Baixar").clicked() {
+                            let u = self.shield_custom_url.trim().to_string();
+                            if !u.is_empty() {
+                                baixar_lista = Some(("Personalizada".to_string(), u));
+                            }
+                        }
+                    });
+                });
+        }
+        if alternar_excecao_site {
+            let host = permissions::host_of(&url_ativa_snap);
+            if !host.is_empty() {
+                let excs = self.store.shields_exceptions().unwrap_or_default();
+                let res = if excs.contains(&host) {
+                    self.store.remove_shields_exception(&host)
+                } else {
+                    self.store.add_shields_exception(&host)
+                };
+                match res {
+                    Ok(()) => {
+                        self.recarregar_shields();
+                        log(&format!("Shields: exceção alternada para {host}"));
+                    }
+                    Err(e) => log(&format!("Shields exceção: {e}")),
+                }
+            }
+        }
+        if let Some((id, en)) = lista_toggle {
+            if let Err(e) = self.store.set_filter_enabled(id, en) {
+                log(&format!("lista toggle: {e}"));
+            } else {
+                self.recarregar_shields();
+            }
+        }
+        if let Some(id) = lista_apagar {
+            if let Ok(metas) = self.store.list_filter_lists() {
+                if let Some(m) = metas.iter().find(|m| m.id == id) {
+                    let _ = std::fs::remove_file(&m.path);
+                }
+            }
+            if let Err(e) = self.store.delete_filter_list(id) {
+                log(&format!("apagar lista: {e}"));
+            } else {
+                self.recarregar_shields();
+            }
+        }
+        if let Some((nome, url)) = baixar_lista {
+            self.baixar_lista(&nome, &url);
         }
 
         // ---- Downloads ----

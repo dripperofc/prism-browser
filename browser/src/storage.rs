@@ -29,6 +29,17 @@ pub struct Entry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterListMeta {
+    pub id: i64,
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+    pub path: String,
+    pub rule_count: usize,
+    pub updated_ts: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermEntry {
     pub host: String,
     pub kind: String,
@@ -204,6 +215,27 @@ impl Store {
                 .map_err(|e| format!("alter bookmarks.folder: {e}"))?;
             }
             v = 2;
+            c.pragma_update(None, "user_version", v)
+                .map_err(|e| format!("gravar user_version: {e}"))?;
+        }
+        if v < 3 {
+            c.execute_batch(
+                "CREATE TABLE IF NOT EXISTS filter_lists (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT NOT NULL,
+                     url TEXT NOT NULL UNIQUE,
+                     enabled INTEGER NOT NULL DEFAULT 1,
+                     path TEXT NOT NULL,
+                     rule_count INTEGER NOT NULL DEFAULT 0,
+                     updated_ts INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE IF NOT EXISTS shields_exceptions (
+                     host TEXT PRIMARY KEY,
+                     ts INTEGER NOT NULL
+                 );",
+            )
+            .map_err(|e| format!("schema v3: {e}"))?;
+            v = 3;
             c.pragma_update(None, "user_version", v)
                 .map_err(|e| format!("gravar user_version: {e}"))?;
         }
@@ -723,6 +755,115 @@ impl Store {
         Ok(n)
     }
 
+    // ---------- listas de filtros e exceções do Shields ----------
+
+    pub fn upsert_filter_list(
+        &self,
+        name: &str,
+        url: &str,
+        path: &str,
+        rule_count: usize,
+    ) -> Result<i64, String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        c.execute(
+            "INSERT INTO filter_lists(name,url,enabled,path,rule_count,updated_ts) VALUES(?1,?2,1,?3,?4,?5)
+             ON CONFLICT(url) DO UPDATE SET name=excluded.name, path=excluded.path,
+               rule_count=excluded.rule_count, updated_ts=excluded.updated_ts",
+            params![name, url, path, rule_count as i64, agora_unix()],
+        )
+        .map_err(|e| format!("gravar lista de filtros: {e}"))?;
+        let id: i64 = c
+            .query_row(
+                "SELECT id FROM filter_lists WHERE url=?1",
+                params![url],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn list_filter_lists(&self) -> Result<Vec<FilterListMeta>, String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = c
+            .prepare(
+                "SELECT id,name,url,enabled,path,rule_count,updated_ts FROM filter_lists ORDER BY id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(FilterListMeta {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    url: r.get(2)?,
+                    enabled: r.get::<_, i64>(3)? != 0,
+                    path: r.get(4)?,
+                    rule_count: r.get::<_, i64>(5)? as usize,
+                    updated_ts: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn set_filter_enabled(&self, id: i64, enabled: bool) -> Result<(), String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        c.execute(
+            "UPDATE filter_lists SET enabled=?1 WHERE id=?2",
+            params![enabled as i64, id],
+        )
+        .map_err(|e| format!("alternar lista: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_filter_list(&self, id: i64) -> Result<(), String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        c.execute("DELETE FROM filter_lists WHERE id=?1", params![id])
+            .map_err(|e| format!("apagar lista: {e}"))?;
+        Ok(())
+    }
+
+    pub fn shields_exceptions(&self) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = c
+            .prepare("SELECT host FROM shields_exceptions ORDER BY host")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_shields_exception(&self, host: &str) -> Result<(), String> {
+        if host.is_empty() {
+            return Ok(());
+        }
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        c.execute(
+            "INSERT OR IGNORE INTO shields_exceptions(host,ts) VALUES(?1,?2)",
+            params![host, agora_unix()],
+        )
+        .map_err(|e| format!("exceção shields: {e}"))?;
+        Ok(())
+    }
+
+    pub fn remove_shields_exception(&self, host: &str) -> Result<(), String> {
+        let c = self.conn.lock().map_err(|e| e.to_string())?;
+        c.execute(
+            "DELETE FROM shields_exceptions WHERE host=?1",
+            params![host],
+        )
+        .map_err(|e| format!("remover exceção: {e}"))?;
+        Ok(())
+    }
+
     /// (histórico, favoritos) do perfil normal — para logs/testes.
     pub fn count_profile(&self, profile: Profile) -> Result<(usize, usize), String> {
         if profile.is_private() {
@@ -1059,11 +1200,27 @@ mod tests {
             let v: i64 = c
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(v, 2);
+            assert_eq!(v, 3);
         }
         s.toggle_bookmark_in(Profile::Normal, "https://novo.com/", "N", "Pasta")
             .unwrap();
         assert_eq!(s.bookmarks(Profile::Normal).unwrap()[0].folder, "Pasta");
+
+        // v3: listas e exceções do Shields persistem sobre o banco migrado
+        let id = s
+            .upsert_filter_list(
+                "EasyList",
+                "https://easylist.to/easylist/easylist.txt",
+                "C:\\listas\\easy.txt",
+                123,
+            )
+            .unwrap();
+        assert!(id > 0);
+        assert_eq!(s.list_filter_lists().unwrap()[0].rule_count, 123);
+        s.add_shields_exception("ex.com").unwrap();
+        assert_eq!(s.shields_exceptions().unwrap(), vec!["ex.com".to_string()]);
+        s.remove_shields_exception("ex.com").unwrap();
+        assert!(s.shields_exceptions().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
