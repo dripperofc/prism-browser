@@ -27,11 +27,14 @@ Já funciona:
 - Barra de endereço: endereço digitado ou busca (Google, DuckDuckGo ou Bing)
 - Voltar, avançar e recarregar
 - **Zoom por aba**: − / % / +, `Ctrl+−`, `Ctrl++` e `Ctrl+0` para redefinir, em níveis padrão de navegador
-- Histórico e favoritos persistidos localmente (arquivo `browser-data.json`, fora do Git)
+- **Suspensão de abas**: no máximo 6 WebViews vivas; as inativas são suspensas (LRU) e restauradas ao reativar, preservando URL e zoom
+- Atalhos: `Ctrl+T` nova aba, `Ctrl+W` fechar, `Ctrl+Tab` alternar, `Ctrl+L` focar o endereço
+- Histórico e favoritos em **SQLite** (`%APPDATA%\Prism Browser\prism.db`), com migração automática do antigo `browser-data.json`; aba privada nunca grava nem lê esses dados
 - Página inicial própria: busca, atalhos, visitados recentemente e estatísticas da sessão
 - Interceptação nativa de requisições registrada em toda aba (por enquanto bloqueia
   só domínios de teste; as listas reais de anúncios/rastreadores são a Fase 2)
-- Isolamento entre perfil normal e privado **provado em teste** na Fase 0
+- Isolamento entre perfil normal e privado **provado em teste** (Fase 0 e autoteste `BROWSER_AUTOTEST_ISOLATION=1`)
+- Segurança da ponte JS→Rust: IPC aceita só `nav:<url http(s)>` vindo da home, permissões de sites (câmera/mic/localização) negadas por padrão e `window.open` roteado para a aba atual após validação
 
 ## Branches
 
@@ -53,7 +56,16 @@ Cada branch tem uma responsabilidade. A única publicada inicialmente é a `main
 ├─ LICENSE                    # licença MIT
 ├─ PLANO_ARQUITETURA.md       # arquitetura, decisões técnicas e roadmap Fases 0–7
 ├─ browser/                   # o navegador (MVP navegável)
-│  ├─ src/main.rs             # casca eframe/egui, abas, endereço, zoom, interceptação COM
+│  ├─ src/main.rs             # casca eframe/egui (chrome, painéis, status, autotests)
+│  ├─ src/webview_manager.rs  # ciclo de vida das abas: criar/ativar/suspender/restaurar, layout, IPC validado
+│  ├─ src/platform.rs         # ÚNICA camada COM do WebView2 (interceptação de requisições)
+│  ├─ src/shields.rs          # decisão de bloqueio (trait) + estatísticas por perfil
+│  ├─ src/storage.rs          # SQLite em %APPDATA% com guardas de privacidade por perfil
+│  ├─ src/url.rs              # normalização/validação de URLs e da ponte IPC
+│  ├─ src/home.rs             # página inicial e dados injetados (privado sem recentes)
+│  ├─ src/metrics.rs          # memória/CPU do próprio processo
+│  ├─ src/profile.rs          # perfil Normal × Private (chave de toda decisão de privacidade)
+│  └─ src/zoom.rs             # escada de níveis de zoom
 │  ├─ Cargo.toml              # dependências Rust do navegador
 │  ├─ home-nova.png           # screenshot da página inicial
 │  ├─ google-run.png          # screenshot com o Google carregado
@@ -87,15 +99,21 @@ cargo build
 
 Para testes automatizados, o navegador aceita variáveis de ambiente:
 `BROWSER_AUTOTEST_URL` (abre direto num endereço), `BROWSER_AUTOTEST_ZOOM`
-(percentual de zoom inicial, ex.: `175`) e `BROWSER_QUIT_SECONDS`
-(encerra sozinho após N segundos, útil para capturar logs/screenshots).
+(percentual de zoom inicial, ex.: `175`), `BROWSER_AUTOTEST_ISOLATION=1`
+(prova de isolamento normal × privado, com veredito no log),
+`BROWSER_AUTOTEST_TABS=N` (cria N abas e exercita suspensão/restauração),
+`BROWSER_AUTOTEST_MAXIMIZE=1` (maximiza e restaura a janela) e
+`BROWSER_QUIT_SECONDS` (encerra sozinho após N segundos).
+
+Testes unitários: `cargo test` em `browser/` (16 testes — URLs/IPC, zoom,
+estatísticas por perfil, isolamento no SQLite, migração legada, bounds de DPI).
 
 ## Roadmap
 
 | Fase | Conteúdo | Estado |
 |---|---|---|
 | 0 | Prova arquitetural: composição egui × WebView2, interceptação nativa, privada isolada, init scripts | ✅ Concluída |
-| 1 | MVP navegável: abas, endereço, voltar/avançar, histórico, favoritos e zoom | 🟡 Em andamento |
+| 1 | MVP navegável + consolidação da fundação (módulos, SQLite, suspensão de abas) | 🟡 Em andamento |
 | 2 | Shields: EasyList/EasyPrivacy, exceções por site, estatísticas de bloqueio | ⬜ Planejada |
 | 3 | Privacidade: modo privado completo, isolamento de armazenamento, limpeza automática | ⬜ Planejada |
 | 4 | Anti-fingerprint: padronização + farbling estável por sessão | ⬜ Planejada |
@@ -114,6 +132,9 @@ Para testes automatizados, o navegador aceita variáveis de ambiente:
   a interceptação existe, mas a lista atual só contém domínios de teste.
 - Anti-fingerprint sobre WebView2 tem teto: reduz a exposição, não promete
   ficar invisível (detalhes no plano, §5.3).
+- DPI 125%/150%/200% e múltiplos monitores **ainda não foram testados** em
+  hardware real (o cálculo de bounds é coberto por teste unitário; falta a
+  prova visual nesses fatores/monitores).
 
 ## Licença
 
@@ -145,11 +166,13 @@ Already working:
 - Address bar: typed addresses or search (Google, DuckDuckGo or Bing)
 - Back / forward / reload
 - **Per-tab zoom**: − / % / +, `Ctrl+−`, `Ctrl++`, `Ctrl+0` to reset, standard browser levels
-- Locally persisted history and bookmarks (`browser-data.json`, git-ignored)
+- History/bookmarks in **SQLite** (`%APPDATA%\Prism Browser\prism.db`, auto-migrated from the legacy JSON); private tabs never read or write them
 - Custom home page: search, shortcuts, recently visited and session statistics
 - Native COM request interception registered on every tab (currently blocks only
   test domains; real ad/tracker lists are Phase 2)
-- Normal/private profile isolation proven by an automated test run (Phase 0)
+- Normal/private profile isolation proven by automated test runs (Phase 0 + `BROWSER_AUTOTEST_ISOLATION=1`)
+- Tab suspension: at most 6 live WebViews; inactive tabs are suspended (LRU) and restored on activation
+- JS→Rust bridge hardening: IPC accepts only `nav:<http(s) url>` from the home page, site permissions denied by default, `window.open` routed into the current tab after validation
 
 ## Branches
 
@@ -171,7 +194,16 @@ Each branch has a single responsibility. Initially, only `main` is published.
 ├─ LICENSE                    # MIT license
 ├─ PLANO_ARQUITETURA.md       # architecture, technical decisions and Phases 0–7 roadmap (PT)
 ├─ browser/                   # the browser (navigable MVP)
-│  ├─ src/main.rs             # eframe/egui shell, tabs, address bar, zoom, COM interception
+│  ├─ src/main.rs             # eframe/egui shell (chrome, panels, status, autotests)
+│  ├─ src/webview_manager.rs  # tab lifecycle: create/activate/suspend/restore, layout, validated IPC
+│  ├─ src/platform.rs         # the ONLY WebView2 COM layer (request interception)
+│  ├─ src/shields.rs          # block decision (trait) + per-profile statistics
+│  ├─ src/storage.rs          # SQLite in %APPDATA% with per-profile privacy guards
+│  ├─ src/url.rs              # URL normalization/validation and IPC bridge rules
+│  ├─ src/home.rs             # home page and injected data (private gets no recents)
+│  ├─ src/metrics.rs          # own-process memory/CPU
+│  ├─ src/profile.rs          # Normal × Private profile (key of every privacy decision)
+│  └─ src/zoom.rs             # zoom level ladder
 │  ├─ Cargo.toml              # browser Rust dependencies
 │  ├─ home-nova.png           # home page screenshot
 │  ├─ google-run.png          # screenshot with Google loaded
@@ -193,8 +225,14 @@ cargo run
 ```
 
 Automation hooks (used by our test runs): `BROWSER_AUTOTEST_URL` (open a URL
-directly), `BROWSER_AUTOTEST_ZOOM` (initial zoom percent, e.g. `175`) and
+directly), `BROWSER_AUTOTEST_ZOOM` (initial zoom percent, e.g. `175`),
+`BROWSER_AUTOTEST_ISOLATION=1` (normal×private isolation proof, verdict in log),
+`BROWSER_AUTOTEST_TABS=N` (creates N tabs; exercises suspension/restore),
+`BROWSER_AUTOTEST_MAXIMIZE=1` (maximizes/restores the window) and
 `BROWSER_QUIT_SECONDS` (auto-exit after N seconds for log/screenshot capture).
+
+Unit tests: `cargo test` in `browser/` (16 tests — URLs/IPC, zoom, per-profile
+stats, SQLite isolation, legacy migration, DPI bounds).
 
 ## Roadmap
 
@@ -220,6 +258,8 @@ directly), `BROWSER_AUTOTEST_ZOOM` (initial zoom percent, e.g. `175`) and
   the current list only contains test domains.
 - Anti-fingerprinting on WebView2 has a ceiling: it reduces exposure; it does
   not promise invisibility (details in the plan, §5.3).
+- DPI 125%/150%/200% and multi-monitor setups are **not yet tested on real
+  hardware** (bounds math is unit-tested; visual proof on those factors/monitors is pending).
 
 ## License
 

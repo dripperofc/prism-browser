@@ -342,3 +342,51 @@ Ordem de valor: 0 → 1 → 2 → 3 → 4 → 5A → 6 → 7 → 5B.
 *Próximo passo (só com autorização): executar a Fase 0 — spike descartável provando
 composição egui×WebView2, 2 abas, privada isolada e interceptação bloqueando 1 domínio,
 com medições. O resultado (inclusive o que falhar) volta para este documento como v3.*
+
+## 12. Estado real pós-consolidação (2026-12-16) — o que o código faz hoje
+
+Esta seção manda no plano quando houver divergência: reflete o código auditado,
+não intenções. (Commit `2044872` e seguintes.)
+
+### Módulos (`browser/src/`)
+| Módulo | Responsabilidade real |
+|---|---|
+| `main.rs` | casca eframe/egui (chrome, painéis, status), atalhos globais, autotests |
+| `webview_manager.rs` | ciclo de vida das abas (criar/ativar/**suspender LRU, máx. 6 vivas**/restaurar/fechar), layout físico, fila IPC validada, empurrar dados da home |
+| `platform.rs` | **única** camada COM do WebView2 (interceptação + timing) |
+| `shields.rs` | trait `RequestFilter` + `TestDomainFilter` (só domínios de teste) + `InterceptStats` **por perfil** |
+| `storage.rs` | SQLite em `%APPDATA%\Prism Browser\prism.db`; migra `browser-data.json` legado uma vez (renomeia p/ `.migrated`); guardas de perfil na camada de dados |
+| `url.rs` | normalização + validação (só http/https) + regras da ponte IPC (`nav:`/`win:`) |
+| `home.rs` | página inicial + builder de dados (privado recebe recentes=[] **na construção**) |
+| `metrics.rs` | working set + CPU do próprio processo (status bar) |
+| `profile.rs` / `zoom.rs` | perfil Normal×Private; escada de zoom |
+
+### Correções de auditoria já aplicadas
+- Favoritar em aba privada: botão desabilitado na UI **e** `Store` recusa gravar (teste).
+- Home privada não recebe recentes nem stats do perfil normal (teste).
+- Histórico privado nunca gravado/lido — garantia na `Store`, não só na UI (testes).
+- IPC: `nav:` só da home (aba de início ainda não navegada) e só http(s); `win:` (window.open) só http(s); fila limitada a 64; resto rejeitado com log.
+- Permissões de sites negadas por padrão (`PermissionResponse::Deny`); `window.open` negado como janela nova e roteado para a aba atual.
+- Telemetria de interceptação: contagem e µs/requisição **da decisão** por perfil
+  (medição feita antes de criar a resposta dummy — custo total do handler é maior).
+
+### Evidências (o que foi realmente executado)
+- `cargo test`: **16/16** (urls/IPC, zoom, stats por perfil, isolamento SQLite, migração, bounds DPI, memória).
+- Regressão Google: carrega (título `Google`), stats normais 43 vistos; migração importou o legado e o DB foi conferido fora do app (python/sqlite3).
+- Isolamento: `BROWSER_AUTOTEST_ISOLATION=1` → marcador plantado no normal, privada lê `null` → `PASS=true`; DB sem registros privados.
+- Suspensão: `BROWSER_AUTOTEST_TABS=8` → 8 abas, 6 vivas, 2 suspensas; ativar suspensa → restaurada com zoom preservado, limite mantido.
+- Maximizar/restaurar (`BROWSER_AUTOTEST_MAXIMIZE=1`): comandos executados sem crash; **sem prova visual** de DPI/multi-monitor.
+
+### Ainda NÃO provado / pendências honestas
+- DPI 125%/150%/200% e múltiplos monitores em hardware real (só matemática de bounds testada).
+- eframe/winit em vez de tao+egui cru (desvio registrado na Fase 0; troca fica para decisão futura).
+- Cookies/cache além de localStorage: isolamento é do ambiente incognito do WebView2 (testado localStorage; cookies/cache seguem o mesmo mecanismo, sem teste dedicado ainda).
+- Suspensão perde estado de página não-URL (scroll/formulários) — restauração volta pela URL.
+- Shields real (Fase 2), anti-fingerprint (Fase 4) e VPN (Fase 5): **não implementados** nesta etapa, por regra do escopo.
+
+### Decisões fechadas por esta consolidação
+1. Interceptação: caminho (a) da Fase 0 (`WebViewExtWindows`) — sem Tauri, sem `webview2-com` standalone.
+2. Nome do produto/repo: **Prism Browser** (`dripperofc/prism-browser`).
+3. Persistência: SQLite desde já; JSON só como legado migrado.
+4. Permissões: negar por padrão até existir UI de permissões (Fase 3).
+5. Limite de abas vivas: 6 (LRU) — revisável com medição de memória da árvore inteira.
