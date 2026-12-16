@@ -14,9 +14,9 @@ use windows::core::{HSTRING, PWSTR};
 use windows::Win32::System::Com::{CoTaskMemFree, IStream};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 
+use crate::log;
 use crate::profile::Profile;
 use crate::shields::{InterceptStats, RequestFilter, Verdict};
-use crate::log;
 
 fn resposta_dummy(
     env: &ICoreWebView2Environment,
@@ -24,10 +24,15 @@ fn resposta_dummy(
     let stream: IStream = unsafe { SHCreateMemStream(Some(&[]))? };
     let ok = HSTRING::from("OK");
     let headers = HSTRING::from("Content-Type: text/plain\r\n");
-    unsafe { env.CreateWebResourceResponse(&stream, 200, &ok, &headers).ok() }
+    unsafe {
+        env.CreateWebResourceResponse(&stream, 200, &ok, &headers)
+            .ok()
+    }
 }
 
-fn ler_uri(req: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest) -> Option<String> {
+fn ler_uri(
+    req: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequest,
+) -> Option<String> {
     let mut pw = PWSTR::null();
     if unsafe { req.Uri(&mut pw) }.is_err() || pw.0.is_null() {
         return None;
@@ -63,7 +68,12 @@ pub fn register_interception(
                         if let Some(resp) = resposta_dummy(&env2) {
                             let _ = unsafe { args.SetResponse(&resp) };
                         }
-                        log(&format!("BLOQUEADO ({profile:?}): {uri}"));
+                        let alvo = if profile.is_private() {
+                            crate::permissions::host_of(&uri)
+                        } else {
+                            uri.clone()
+                        };
+                        log(&format!("BLOQUEADO ({profile:?}): {alvo}"));
                     }
                     return Ok(());
                 }

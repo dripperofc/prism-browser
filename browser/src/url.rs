@@ -17,8 +17,21 @@ pub fn encode_component(s: &str) -> String {
     out
 }
 
+/// Prefixo de busca por mecanismo ("google" | "ddg" | "bing"; desconhecido → google).
+pub fn search_prefix(engine: &str) -> &'static str {
+    match engine {
+        "ddg" => "https://duckduckgo.com/?q=",
+        "bing" => "https://www.bing.com/search?q=",
+        _ => "https://www.google.com/search?q=",
+    }
+}
+
 /// Converte a entrada do usuário (endereço ou texto de busca) numa URL http(s).
 pub fn normalize_input(input: &str) -> String {
+    normalize_with_engine(input, "google")
+}
+
+pub fn normalize_with_engine(input: &str, engine: &str) -> String {
     let t = input.trim();
     if t.is_empty() {
         return "about:blank".to_string();
@@ -30,7 +43,7 @@ pub fn normalize_input(input: &str) -> String {
     if !t.contains(char::is_whitespace) && t.contains('.') && !t.contains("://") {
         return format!("https://{t}");
     }
-    format!("https://www.google.com/search?q={}", encode_component(t))
+    format!("{}{}", search_prefix(engine), encode_component(t))
 }
 
 /// Aceita somente http/https com host não-vazio, sem espaços/controles, dentro
@@ -77,12 +90,27 @@ mod tests {
     #[test]
     fn normalize_endereco_e_busca() {
         assert_eq!(normalize_input("github.com"), "https://github.com");
-        assert_eq!(normalize_input("https://example.com/x"), "https://example.com/x");
+        assert_eq!(
+            normalize_input("https://example.com/x"),
+            "https://example.com/x"
+        );
         assert_eq!(
             normalize_input("rust browser"),
             "https://www.google.com/search?q=rust%20browser"
         );
         assert_eq!(normalize_input("   "), "about:blank");
+    }
+
+    #[test]
+    fn normalize_com_motor_escolhido() {
+        assert_eq!(
+            normalize_with_engine("rust", "ddg"),
+            "https://duckduckgo.com/?q=rust"
+        );
+        assert_eq!(
+            normalize_with_engine("rust", "desconhecido"),
+            "https://www.google.com/search?q=rust"
+        );
     }
 
     #[test]
@@ -95,7 +123,9 @@ mod tests {
         assert!(!validate_navigation_url("data:text/html,<h1>x</h1>"));
         assert!(!validate_navigation_url("https://exa mple.com"));
         assert!(!validate_navigation_url("https://.."));
-        assert!(!validate_navigation_url(&"https://a.b/".to_string().repeat(2000)));
+        assert!(!validate_navigation_url(
+            &"https://a.b/".to_string().repeat(2000)
+        ));
     }
 
     #[test]

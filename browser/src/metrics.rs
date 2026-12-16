@@ -20,7 +20,15 @@ fn tempos_ticks() -> Option<u64> {
         let mut saida = std::mem::zeroed();
         let mut kernel = std::mem::zeroed();
         let mut user = std::mem::zeroed();
-        if GetProcessTimes(GetCurrentProcess(), &mut criacao, &mut saida, &mut kernel, &mut user).is_err() {
+        if GetProcessTimes(
+            GetCurrentProcess(),
+            &mut criacao,
+            &mut saida,
+            &mut kernel,
+            &mut user,
+        )
+        .is_err()
+        {
             return None;
         }
         let junta = |f: &windows::Win32::Foundation::FILETIME| {

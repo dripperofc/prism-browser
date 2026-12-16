@@ -42,8 +42,14 @@ mod tests {
 
     #[test]
     fn roundtrip_e_indices() {
-        assert_eq!(Profile::parse(Profile::Normal.as_str()), Some(Profile::Normal));
-        assert_eq!(Profile::parse(Profile::Private.as_str()), Some(Profile::Private));
+        assert_eq!(
+            Profile::parse(Profile::Normal.as_str()),
+            Some(Profile::Normal)
+        );
+        assert_eq!(
+            Profile::parse(Profile::Private.as_str()),
+            Some(Profile::Private)
+        );
         assert_eq!(Profile::parse("outro"), None);
         assert_ne!(Profile::Normal.index(), Profile::Private.index());
         assert!(Profile::Private.is_private());

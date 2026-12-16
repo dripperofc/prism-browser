@@ -143,7 +143,11 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
 /// Dados injetados na home via `window.__homeData(...)`.
 /// Para perfil privado: recentes sempre vazios (mesmo se a chamada passar dados)
 /// e estatísticas somente do próprio perfil.
-pub fn home_data(profile: Profile, stats: &InterceptStats, recentes: &[Entry]) -> serde_json::Value {
+pub fn home_data(
+    profile: Profile,
+    stats: &InterceptStats,
+    recentes: &[Entry],
+) -> serde_json::Value {
     let (seen, blocked, _avg_us) = stats.snapshot(profile);
     let recentes: Vec<Entry> = if profile.is_private() {
         Vec::new()
@@ -167,7 +171,11 @@ mod tests {
         let stats = InterceptStats::new();
         stats.record(Profile::Normal, 1000, true);
         stats.record(Profile::Private, 1000, false);
-        let recentes = vec![Entry { url: "https://segredo.com/".into(), title: "S".into() }];
+        let recentes = vec![Entry {
+            url: "https://segredo.com/".into(),
+            title: "S".into(),
+            folder: String::new(),
+        }];
 
         let v_priv = home_data(Profile::Private, &stats, &recentes);
         assert_eq!(v_priv["recents"].as_array().unwrap().len(), 0);

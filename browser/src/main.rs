@@ -11,10 +11,13 @@
 //! - `metrics`: memória/CPU do próprio processo;
 //! - este arquivo: somente a casca gráfica e os ganchos de autoteste.
 
+mod downloads;
 mod home;
 mod metrics;
+mod permissions;
 mod platform;
 mod profile;
+mod settings;
 mod shields;
 mod storage;
 mod url;
@@ -27,8 +30,9 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use metrics::{ProcessMetrics, working_set_mb};
+use metrics::{working_set_mb, ProcessMetrics};
 use profile::Profile;
+use serde::{Deserialize, Serialize};
 use shields::{InterceptStats, TestDomainFilter};
 use storage::Store;
 use webview_manager::{Destino, SharedState, WebViewManager};
@@ -36,6 +40,31 @@ use webview_manager::{Destino, SharedState, WebViewManager};
 pub fn log(msg: &str) {
     println!("[browser] {msg}");
     let _ = std::io::stdout().flush();
+    // Espelho em arquivo local (%APPDATA%\Prism Browser\prism.log), best-effort.
+    use std::sync::OnceLock;
+    static PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        let base = std::env::var("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let dir = base.join("Prism Browser");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("prism.log")
+    });
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "[browser] {msg}");
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct SessionTab {
+    url: String,
+    #[serde(default)]
+    title: String,
 }
 
 struct App {
@@ -53,12 +82,23 @@ struct App {
     iso_stage: u8,
     iso_priv_id: Option<String>,
     iso_logged: bool,
+    autodl_done: bool,
     maximize_stage: u8,
     metrics: ProcessMetrics,
     mem_mb: Option<f64>,
     cpu_pct: f64,
     ultima_medicao: Option<Instant>,
     focus_addr: bool,
+    settings: settings::Settings,
+    show_settings: bool,
+    show_downloads: bool,
+    show_perms: bool,
+    hist_query: String,
+    fav_folder: String,
+    fav_new_folder: String,
+    extra_folders: Vec<String>,
+    last_session_json: String,
+    last_session_save: Option<Instant>,
 }
 
 impl App {
@@ -69,18 +109,25 @@ impl App {
                 Arc::new(s)
             }
             Err(e) => {
-                log(&format!("SQLite indisponível ({e}); usando banco em memória (sem persistência)"));
+                log(&format!(
+                    "SQLite indisponível ({e}); usando banco em memória (sem persistência)"
+                ));
                 Arc::new(Store::open_in_memory())
             }
         };
+        let settings = settings::Settings::load(&store);
+        let sessao_inicial = store.load_session(Profile::Normal).unwrap_or_default();
         let shared = Arc::new(Mutex::new(SharedState::default()));
         let stats = Arc::new(InterceptStats::new());
-        let manager = WebViewManager::new(
+        let mut manager = WebViewManager::new(
             shared,
             store.clone(),
             Arc::new(TestDomainFilter),
             stats.clone(),
         );
+        manager.set_search_engine(settings.search_engine.clone());
+        manager.set_max_alive(settings.max_alive_tabs);
+        manager.set_download_dir(settings.download_dir.clone());
         Self {
             manager,
             store,
@@ -96,19 +143,81 @@ impl App {
             iso_stage: 0,
             iso_priv_id: None,
             iso_logged: false,
+            autodl_done: false,
             maximize_stage: 0,
             metrics: ProcessMetrics::new(),
             mem_mb: None,
             cpu_pct: 0.0,
             ultima_medicao: None,
             focus_addr: false,
+            settings,
+            show_settings: false,
+            show_downloads: false,
+            show_perms: false,
+            hist_query: String::new(),
+            fav_folder: String::new(),
+            fav_new_folder: String::new(),
+            extra_folders: Vec::new(),
+            last_session_json: sessao_inicial,
+            last_session_save: None,
+        }
+    }
+
+    /// Salva a sessão normal (abas normais não-home) se mudou — no máx. a cada 2s.
+    fn salvar_sessao_se_mudou(&mut self) {
+        if !self.settings.restore_session {
+            return;
+        }
+        let abertas: Vec<SessionTab> = (0..self.manager.len())
+            .filter_map(|i| {
+                let t = &self.manager.tabs()[i];
+                if t.profile.is_private() || t.is_start {
+                    return None;
+                }
+                let u = self.manager.url_de(i);
+                if url::validate_navigation_url(&u) {
+                    Some(SessionTab {
+                        title: self.manager.titulo(i),
+                        url: u,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        // Nunca escrever [] por engano enquanto uma aba normal ainda está
+        // carregando a primeira URL (nav ainda vazio nesses frames).
+        if abertas.is_empty() {
+            let tem_pendente = self
+                .manager
+                .tabs()
+                .iter()
+                .any(|t| t.profile == Profile::Normal && !t.is_start);
+            if tem_pendente {
+                return;
+            }
+        }
+        let json = serde_json::to_string(&abertas).unwrap_or_default();
+        let janela_ok = self
+            .last_session_save
+            .map(|t| t.elapsed() >= std::time::Duration::from_secs(2))
+            .unwrap_or(true);
+        if json != self.last_session_json && janela_ok && !json.is_empty() {
+            if let Err(e) = self.store.save_session(Profile::Normal, &json) {
+                log(&format!("salvar sessão: {e}"));
+            }
+            self.last_session_json = json;
+            self.last_session_save = Some(Instant::now());
         }
     }
 
     fn aba_finalizada(&self, id: &str) -> bool {
         let s = self.manager.shared();
         let s = s.lock().unwrap();
-        s.nav.get(id).map(|i| !i.loading && url::validate_navigation_url(&i.url)).unwrap_or(false)
+        s.nav
+            .get(id)
+            .map(|i| !i.loading && url::validate_navigation_url(&i.url))
+            .unwrap_or(false)
     }
 
     fn id_da_aba(&self, idx: usize) -> Option<String> {
@@ -127,7 +236,9 @@ impl App {
                 if let Some(id0) = self.id_da_aba(0) {
                     if self.aba_finalizada(&id0) {
                         if let Some(wv) = self.manager.wv_of(0) {
-                            let _ = wv.evaluate_script("localStorage.setItem('marcador','normal-plantado');");
+                            let _ = wv.evaluate_script(
+                                "localStorage.setItem('marcador','normal-plantado'); document.cookie='iso_marcador=normal';",
+                            );
                         }
                         log("ISOLATION marcador plantado na aba normal");
                         self.iso_stage = 1;
@@ -135,20 +246,26 @@ impl App {
                 }
             }
             1 => {
-                let idx = self.manager.create(frame, Profile::Private, Destino::Url("https://example.com".into()));
+                let idx = self.manager.create(
+                    frame,
+                    Profile::Private,
+                    Destino::Url("https://example.com".into()),
+                );
                 self.manager.activate(frame, idx);
                 self.iso_priv_id = self.id_da_aba(idx);
                 self.iso_stage = 2;
                 log("ISOLATION aba privada criada; aguardando carregar");
             }
             2 => {
-                let Some(pid) = self.iso_priv_id.clone() else { return };
+                let Some(pid) = self.iso_priv_id.clone() else {
+                    return;
+                };
                 if self.aba_finalizada(&pid) {
                     if let Some(idx) = self.manager.tabs().iter().position(|t| t.id == pid) {
                         let shared_cb = self.manager.shared();
                         if let Some(wv) = self.manager.wv_of(idx) {
                             let _ = wv.evaluate_script_with_callback(
-                                "localStorage.getItem('marcador')",
+                                "JSON.stringify({ls: localStorage.getItem('marcador'), cookie: document.cookie})",
                                 move |res| {
                                     if let Ok(mut s) = shared_cb.lock() {
                                         s.iso_result = Some(res);
@@ -170,8 +287,21 @@ impl App {
                     v
                 };
                 if let Some(res) = res {
-                    let passou = res == "null";
-                    log(&format!("ISOLATION_RESULT marcador_privada={res} PASS={passou}"));
+                    // O callback devolve o valor JS serializado (aspas escapadas).
+                    let limpo = res.replace('\\', "");
+                    let ls_null = limpo.contains("\"ls\":null");
+                    let vazou_cookie = limpo.contains("iso_marcador=normal");
+                    let passou = ls_null && !vazou_cookie;
+                    let cookies_priv = self
+                        .iso_priv_id
+                        .as_deref()
+                        .and_then(|pid| self.manager.tabs().iter().position(|t| t.id == pid))
+                        .and_then(|i| self.manager.wv_of(i))
+                        .and_then(|wv| wv.cookies_for_url("https://example.com").ok())
+                        .map(|v| v.len());
+                    log(&format!(
+                        "ISOLATION_RESULT ls_null={ls_null} vazou_cookie={vazou_cookie} cookies_privada={cookies_priv:?} raw={res} PASS={passou}"
+                    ));
                     self.iso_logged = true;
                     self.iso_stage = 4;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -181,18 +311,52 @@ impl App {
         }
     }
 
+    /// Autoteste de download (BROWSER_AUTOTEST_DOWNLOAD=1): clica num link
+    /// de download real a partir da página já carregada e deixa os handlers
+    /// do manager salvarem + registrarem.
+    fn passo_autodownload(&mut self) {
+        if self.autodl_done || std::env::var("BROWSER_AUTOTEST_DOWNLOAD").is_err() {
+            return;
+        }
+        let Some(id0) = self.id_da_aba(0) else { return };
+        if !self.aba_finalizada(&id0) {
+            return;
+        }
+        if let Some(wv) = self.manager.wv_of(0) {
+            let alvo = std::env::var("BROWSER_AUTOTEST_DOWNLOAD_URL")
+                .ok()
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or_else(|| {
+                    "https://www.google.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png".to_string()
+                });
+            let js = format!(
+                "const a=document.createElement('a'); a.href='{}'; a.download='prism-dl-test.png'; document.body.appendChild(a); a.click();",
+                alvo.replace('\'', "%27")
+            );
+            let _ = wv.evaluate_script(&js);
+            log("AUTOTEST_DOWNLOAD disparo feito");
+        }
+        self.autodl_done = true;
+    }
+
     fn passo_autotabs(&mut self, frame: &mut eframe::Frame) {
         if self.autotabs_done {
             return;
         }
-        let Ok(v) = std::env::var("BROWSER_AUTOTEST_TABS") else { return };
+        let Ok(v) = std::env::var("BROWSER_AUTOTEST_TABS") else {
+            return;
+        };
         let Ok(n) = v.parse::<usize>() else { return };
         let n = n.clamp(2, 12);
         if self.manager.len() < 1 {
             return;
         }
         while self.manager.len() < n {
-            self.manager.create(frame, Profile::Normal, Destino::Url("https://example.com".into()));
+            self.manager.create(
+                frame,
+                Profile::Normal,
+                Destino::Url("https://example.com".into()),
+            );
         }
         self.manager.activate(frame, 0);
         log(&format!(
@@ -204,7 +368,10 @@ impl App {
         let suspensa = self.manager.tabs().iter().position(|t| !t.alive());
         if let Some(i) = suspensa {
             self.manager.activate(frame, i);
-            log(&format!("AUTOTABS restaurada idx={i} vivas={}", self.manager.alive_count()));
+            log(&format!(
+                "AUTOTABS restaurada idx={i} vivas={}",
+                self.manager.alive_count()
+            ));
             self.manager.activate(frame, 0);
         }
         self.autotabs_done = true;
@@ -229,7 +396,10 @@ impl App {
 
     fn medir(&mut self) {
         let agora = Instant::now();
-        let deve = self.ultima_medicao.map(|t| t.elapsed() >= std::time::Duration::from_secs(2)).unwrap_or(true);
+        let deve = self
+            .ultima_medicao
+            .map(|t| t.elapsed() >= std::time::Duration::from_secs(2))
+            .unwrap_or(true);
         if deve {
             self.mem_mb = working_set_mb();
             self.cpu_pct = self.metrics.cpu_percent();
@@ -243,19 +413,64 @@ impl eframe::App for App {
         if self.manager.is_empty() {
             self.criado_em = Some(Instant::now());
             let isolamento = std::env::var("BROWSER_AUTOTEST_ISOLATION").is_ok();
-            let destino = if isolamento {
-                Destino::Url("https://example.com".into())
-            } else {
-                match std::env::var("BROWSER_AUTOTEST_URL") {
-                    Ok(u) if !u.trim().is_empty() => {
-                        log(&format!("autoteste: primeira aba -> {u}"));
-                        Destino::Url(u)
+            let autotest_url = std::env::var("BROWSER_AUTOTEST_URL")
+                .ok()
+                .filter(|u| !u.trim().is_empty());
+            let autotest_tabs = std::env::var("BROWSER_AUTOTEST_TABS").is_ok();
+            let autodownload = std::env::var("BROWSER_AUTOTEST_DOWNLOAD").is_ok();
+
+            // Restaura a última sessão (só sem autotests ativos).
+            if self.settings.restore_session
+                && !isolamento
+                && !autodownload
+                && autotest_url.is_none()
+                && !autotest_tabs
+            {
+                if let Some(payload) = self.store.load_session(Profile::Normal) {
+                    if let Ok(sessao) = serde_json::from_str::<Vec<SessionTab>>(&payload) {
+                        let validas: Vec<&SessionTab> = sessao
+                            .iter()
+                            .filter(|t| url::validate_navigation_url(&t.url))
+                            .take(10)
+                            .collect();
+                        if !validas.is_empty() {
+                            log(&format!("restaurando sessão com {} aba(s)", validas.len()));
+                            for t in &validas {
+                                self.manager.create(
+                                    frame,
+                                    Profile::Normal,
+                                    Destino::Url(t.url.clone()),
+                                );
+                            }
+                            self.manager.activate(frame, 0);
+                        }
                     }
-                    _ => Destino::Start,
                 }
-            };
-            let idx = self.manager.create(frame, Profile::Normal, destino);
-            self.manager.activate(frame, idx);
+            }
+            if self.manager.is_empty() {
+                let destino = if isolamento || autodownload {
+                    Destino::Url("https://example.com".into())
+                } else if let Some(u) = autotest_url {
+                    log(&format!("autoteste: primeira aba -> {u}"));
+                    Destino::Url(u)
+                } else if !self.settings.home_page.trim().is_empty()
+                    && self.settings.home_page.trim() != "start"
+                {
+                    let u = url::normalize_with_engine(
+                        &self.settings.home_page,
+                        &self.settings.search_engine,
+                    );
+                    if url::validate_navigation_url(&u) {
+                        Destino::Url(u)
+                    } else {
+                        Destino::Start
+                    }
+                } else {
+                    Destino::Start
+                };
+                let idx = self.manager.create(frame, Profile::Normal, destino);
+                self.manager.activate(frame, idx);
+            }
         }
 
         if !self.autotest_zoom_done {
@@ -267,9 +482,11 @@ impl eframe::App for App {
             }
         }
         self.passo_autotabs(frame);
+        self.passo_autodownload();
         self.passo_isolamento(ctx, frame);
         self.passo_maximizar(ctx);
         self.manager.processar_pendentes();
+        self.salvar_sessao_se_mudou();
 
         let deve_push_home = self.manager.tabs().iter().any(|t| t.is_start && t.alive())
             && self
@@ -322,18 +539,27 @@ impl eframe::App for App {
         }
 
         let perfil_ativo = self.manager.active_profile();
-        let titulos: Vec<String> = (0..self.manager.len()).map(|i| self.manager.titulo(i)).collect();
+        let titulos: Vec<String> = (0..self.manager.len())
+            .map(|i| self.manager.titulo(i))
+            .collect();
 
         egui::TopBottomPanel::top("chrome").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (i, titulo) in titulos.iter().enumerate() {
                     let privado = self.manager.tabs()[i].profile.is_private();
                     let suspensa = !self.manager.tabs()[i].alive();
-                    let mut rotulo = if privado { format!("🕶 {titulo}") } else { titulo.clone() };
+                    let mut rotulo = if privado {
+                        format!("🕶 {titulo}")
+                    } else {
+                        titulo.clone()
+                    };
                     if suspensa {
                         rotulo.push_str(" (suspensa)");
                     }
-                    if ui.selectable_label(i == self.manager.ativo(), rotulo).clicked() {
+                    if ui
+                        .selectable_label(i == self.manager.ativo(), rotulo)
+                        .clicked()
+                    {
                         ciclar = Some(i as i32 - self.manager.ativo() as i32);
                     }
                     if ui.button("×").clicked() {
@@ -351,23 +577,41 @@ impl eframe::App for App {
                 if !self.manager.is_empty() {
                     let idx = self.manager.ativo();
                     if ui.button("◀").clicked() {
-                        if let Some(wv) = self.manager.wv_of(idx) { let _ = wv.go_back(); }
+                        if let Some(wv) = self.manager.wv_of(idx) {
+                            let _ = wv.go_back();
+                        }
                     }
                     if ui.button("▶").clicked() {
-                        if let Some(wv) = self.manager.wv_of(idx) { let _ = wv.go_forward(); }
+                        if let Some(wv) = self.manager.wv_of(idx) {
+                            let _ = wv.go_forward();
+                        }
                     }
                     if ui.button("⟳").clicked() {
-                        if let Some(wv) = self.manager.wv_of(idx) { let _ = wv.reload(); }
+                        if let Some(wv) = self.manager.wv_of(idx) {
+                            let _ = wv.reload();
+                        }
                     }
                     ui.separator();
-                    if ui.button("－").on_hover_text("Diminuir zoom (Ctrl+-)").clicked() {
+                    if ui
+                        .button("－")
+                        .on_hover_text("Diminuir zoom (Ctrl+-)")
+                        .clicked()
+                    {
                         zoom_cmd = Some(-1);
                     }
                     let pct = format!("{:.0}%", self.manager.tabs()[idx].zoom * 100.0);
-                    if ui.button(&pct).on_hover_text("Redefinir zoom (Ctrl+0)").clicked() {
+                    if ui
+                        .button(&pct)
+                        .on_hover_text("Redefinir zoom (Ctrl+0)")
+                        .clicked()
+                    {
                         zoom_reset = true;
                     }
-                    if ui.button("＋").on_hover_text("Aumentar zoom (Ctrl++)").clicked() {
+                    if ui
+                        .button("＋")
+                        .on_hover_text("Aumentar zoom (Ctrl++)")
+                        .clicked()
+                    {
                         zoom_cmd = Some(1);
                     }
                     ui.separator();
@@ -395,7 +639,11 @@ impl eframe::App for App {
                         .on_hover_text("Favoritos indisponíveis em aba privada");
                 } else {
                     let eh_fav = self.store.is_bookmarked(Profile::Normal, &url);
-                    if ui.button(if eh_fav { "★" } else { "☆" }).on_hover_text("Favoritar").clicked() {
+                    if ui
+                        .button(if eh_fav { "★" } else { "☆" })
+                        .on_hover_text("Favoritar")
+                        .clicked()
+                    {
                         if url::validate_navigation_url(&url) {
                             toggle_fav = Some(url.clone());
                         }
@@ -403,24 +651,43 @@ impl eframe::App for App {
                 }
                 if ui.checkbox(&mut self.show_hist, "Histórico").clicked() {}
                 if ui.checkbox(&mut self.show_fav, "Favoritos").clicked() {}
+                if ui.checkbox(&mut self.show_downloads, "Downloads").clicked() {}
+                if ui.checkbox(&mut self.show_perms, "Permissões").clicked() {}
+                if ui.button("⚙").on_hover_text("Configurações").clicked() {
+                    self.show_settings = !self.show_settings;
+                }
                 if !editing && !url.is_empty() {
                     self.addr = url;
                 }
             });
         });
 
+        let mut apagar_hist: Option<String> = None;
         if self.show_hist {
             egui::SidePanel::left("hist").resizable(true).default_width(300.0).show(ctx, |ui| {
                 ui.heading("Histórico");
                 if perfil_ativo.is_private() {
                     ui.label("Aba privada: nada é salvo (histórico do perfil fica na sessão normal).");
                 }
-                let hist = self.store.history(perfil_ativo, 200).unwrap_or_default();
+                ui.add(egui::TextEdit::singleline(&mut self.hist_query).hint_text("Buscar no histórico…"));
+                let hist = self.store.history(perfil_ativo, 500).unwrap_or_default();
+                let q = self.hist_query.trim().to_ascii_lowercase();
                 for e in &hist {
-                    let rotulo = if e.title.is_empty() { e.url.clone() } else { e.title.clone() };
-                    if ui.button(format!("{rotulo}\n{}", e.url)).clicked() {
-                        ir_para = Some(e.url.clone());
+                    if !q.is_empty()
+                        && !e.url.to_ascii_lowercase().contains(&q)
+                        && !e.title.to_ascii_lowercase().contains(&q)
+                    {
+                        continue;
                     }
+                    ui.horizontal(|ui| {
+                        let rotulo = if e.title.is_empty() { e.url.clone() } else { e.title.clone() };
+                        if ui.button(format!("{rotulo}\n{}", e.url)).clicked() {
+                            ir_para = Some(e.url.clone());
+                        }
+                        if ui.button("×").on_hover_text("Apagar esta entrada").clicked() {
+                            apagar_hist = Some(e.url.clone());
+                        }
+                    });
                 }
                 if ui.add_enabled(!perfil_ativo.is_private(), egui::Button::new("Limpar histórico")).clicked() {
                     if let Err(e) = self.store.clear_history(perfil_ativo) {
@@ -429,20 +696,387 @@ impl eframe::App for App {
                 }
             });
         }
+        if let Some(u) = apagar_hist {
+            if let Err(e) = self.store.delete_history_url(perfil_ativo, &u) {
+                log(&format!("apagar histórico: {e}"));
+            }
+        }
+        let mut exportar_favs = false;
+        let mut importar_favs = false;
         if self.show_fav {
-            egui::SidePanel::right("fav").resizable(true).default_width(300.0).show(ctx, |ui| {
-                ui.heading("Favoritos");
-                if perfil_ativo.is_private() {
-                    ui.label("Aba privada: favoritos normais não são acessados aqui.");
-                }
-                let favs = self.store.bookmarks(perfil_ativo).unwrap_or_default();
-                for e in &favs {
-                    let rotulo = if e.title.is_empty() { e.url.clone() } else { e.title.clone() };
-                    if ui.button(format!("{rotulo}\n{}", e.url)).clicked() {
-                        ir_para = Some(e.url.clone());
+            egui::SidePanel::right("fav")
+                .resizable(true)
+                .default_width(300.0)
+                .show(ctx, |ui| {
+                    ui.heading("Favoritos");
+                    if perfil_ativo.is_private() {
+                        ui.label("Aba privada: favoritos normais não são acessados aqui.");
                     }
+                    let favs = self.store.bookmarks(perfil_ativo).unwrap_or_default();
+                    let mut pastas: Vec<String> = vec![String::new()];
+                    for e in &favs {
+                        if !pastas.contains(&e.folder) {
+                            pastas.push(e.folder.clone());
+                        }
+                    }
+                    for f in self.extra_folders.clone() {
+                        if !pastas.contains(&f) {
+                            pastas.push(f);
+                        }
+                    }
+                    egui::ComboBox::from_label("Favoritar em")
+                        .selected_text(if self.fav_folder.is_empty() {
+                            "Raiz".to_string()
+                        } else {
+                            self.fav_folder.clone()
+                        })
+                        .show_ui(ui, |ui| {
+                            for p in &pastas {
+                                let nome = if p.is_empty() {
+                                    "Raiz".to_string()
+                                } else {
+                                    p.clone()
+                                };
+                                ui.selectable_value(&mut self.fav_folder, p.clone(), nome);
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.fav_new_folder)
+                                .hint_text("Nome da pasta…"),
+                        );
+                        if ui.button("Nova pasta").clicked() {
+                            let nome = self.fav_new_folder.trim().to_string();
+                            if !nome.is_empty() && !self.extra_folders.contains(&nome) {
+                                self.extra_folders.push(nome.clone());
+                                self.fav_folder = nome;
+                                self.fav_new_folder.clear();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !perfil_ativo.is_private(),
+                                egui::Button::new("Exportar HTML"),
+                            )
+                            .clicked()
+                        {
+                            exportar_favs = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !perfil_ativo.is_private(),
+                                egui::Button::new("Importar HTML"),
+                            )
+                            .clicked()
+                        {
+                            importar_favs = true;
+                        }
+                    });
+                    let mut pasta_atual: Option<&str> = None;
+                    for e in &favs {
+                        let pasta = e.folder.as_str();
+                        if pasta_atual != Some(pasta) {
+                            ui.label(
+                                egui::RichText::new(if pasta.is_empty() { "Raiz" } else { pasta })
+                                    .strong(),
+                            );
+                            pasta_atual = Some(pasta);
+                        }
+                        let rotulo = if e.title.is_empty() {
+                            e.url.clone()
+                        } else {
+                            e.title.clone()
+                        };
+                        if ui.button(format!("{rotulo}\n{}", e.url)).clicked() {
+                            ir_para = Some(e.url.clone());
+                        }
+                    }
+                });
+        }
+
+        // ---- Configurações ----
+        let mut settings_changed = false;
+        if self.show_settings {
+            egui::Window::new("Configurações")
+                .open(&mut self.show_settings)
+                .show(ctx, |ui| {
+                    ui.label("Busca");
+                    egui::ComboBox::from_id_salt("search_engine")
+                        .selected_text(match self.settings.search_engine.as_str() {
+                            "ddg" => "DuckDuckGo",
+                            "bing" => "Bing",
+                            _ => "Google",
+                        })
+                        .show_ui(ui, |ui| {
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.search_engine,
+                                    "google".to_string(),
+                                    "Google",
+                                )
+                                .changed();
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.search_engine,
+                                    "ddg".to_string(),
+                                    "DuckDuckGo",
+                                )
+                                .changed();
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.search_engine,
+                                    "bing".to_string(),
+                                    "Bing",
+                                )
+                                .changed();
+                        });
+                    ui.label("Página inicial (vazio = página interna; ou cole uma URL)");
+                    settings_changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.settings.home_page)
+                                .desired_width(320.0),
+                        )
+                        .changed();
+                    settings_changed |= ui
+                        .checkbox(
+                            &mut self.settings.restore_session,
+                            "Restaurar sessão anterior ao abrir",
+                        )
+                        .changed();
+                    ui.label("Máximo de abas vivas em memória");
+                    settings_changed |= ui
+                        .add(egui::DragValue::new(&mut self.settings.max_alive_tabs).range(2..=20))
+                        .changed();
+                    ui.label("Pasta de downloads (vazio = Downloads do usuário)");
+                    ui.label(&*self.settings.download_dir.clone());
+                    if ui.button("Escolher pasta…").clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_title("Pasta de downloads")
+                            .pick_folder()
+                        {
+                            self.settings.download_dir = p.to_string_lossy().into_owned();
+                            settings_changed = true;
+                        }
+                    }
+                    if ui.button("Usar padrão (Downloads)").clicked() {
+                        self.settings.download_dir.clear();
+                        settings_changed = true;
+                    }
+                });
+        }
+        if settings_changed {
+            if let Err(e) = self.settings.save(&self.store) {
+                log(&format!("salvar configurações: {e}"));
+            } else {
+                self.manager
+                    .set_search_engine(self.settings.search_engine.clone());
+                self.manager.set_max_alive(self.settings.max_alive_tabs);
+                self.manager
+                    .set_download_dir(self.settings.download_dir.clone());
+                log("configurações salvas");
+            }
+        }
+
+        // ---- Downloads ----
+        let mut abrir_pasta: Option<String> = None;
+        let mut remover_dl: Option<i64> = None;
+        if self.show_downloads {
+            let lista: Vec<storage::DownloadEntry> = if perfil_ativo.is_private() {
+                let shared = self.manager.shared();
+                let v = shared
+                    .lock()
+                    .unwrap()
+                    .session_downloads
+                    .iter()
+                    .filter(|d| d.profile == "private")
+                    .cloned()
+                    .collect();
+                v
+            } else {
+                self.store
+                    .list_downloads(Profile::Normal)
+                    .unwrap_or_default()
+            };
+            egui::Window::new("Downloads")
+                .open(&mut self.show_downloads)
+                .show(ctx, |ui| {
+                    if perfil_ativo.is_private() {
+                        ui.label("Downloads desta sessão privada (não persistidos).");
+                    }
+                    if lista.is_empty() {
+                        ui.label("Nenhum download.");
+                    }
+                    for d in &lista {
+                        ui.horizontal(|ui| {
+                            let icone = match d.state.as_str() {
+                                "completed" => "⬇",
+                                "failed" => "✖",
+                                _ => "…",
+                            };
+                            ui.label(format!(
+                                "{icone} {}{}",
+                                d.filename,
+                                if d.dangerous { " ⚠" } else { "" }
+                            ));
+                            if ui.button("Pasta").clicked() {
+                                abrir_pasta = Some(d.path.clone());
+                            }
+                            if ui.button("Copiar endereço").clicked() {
+                                ui.ctx().copy_text(d.url.clone());
+                            }
+                            if ui.button("Remover").clicked() {
+                                remover_dl = Some(d.id);
+                            }
+                        });
+                        ui.label(egui::RichText::new(format!("{} · {}", d.state, d.path)).small());
+                    }
+                });
+        }
+        if let Some(path) = abrir_pasta {
+            match std::process::Command::new("explorer")
+                .args(["/select,", &path])
+                .spawn()
+            {
+                Ok(_) => {}
+                Err(e) => log(&format!("abrir pasta: {e}")),
+            }
+        }
+        if let Some(id) = remover_dl {
+            if perfil_ativo.is_private() {
+                let shared = self.manager.shared();
+                shared
+                    .lock()
+                    .unwrap()
+                    .session_downloads
+                    .retain(|d| d.id != id);
+            } else {
+                if let Err(e) = self.store.delete_download(Profile::Normal, id) {
+                    log(&format!("remover download: {e}"));
+                }
+                let shared = self.manager.shared();
+                shared
+                    .lock()
+                    .unwrap()
+                    .session_downloads
+                    .retain(|d| d.id != id);
+            }
+        }
+
+        // ---- Permissões ----
+        let mut decidir_perm: Option<(permissions::PendingPermission, bool)> = None;
+        let mut revogar_perm: Option<(String, String)> = None;
+        if self.show_perms {
+            let pendentes: Vec<permissions::PendingPermission> = {
+                let shared = self.manager.shared();
+                let v = shared.lock().unwrap().pending_permissions.clone();
+                v
+            };
+            let salvas = self
+                .store
+                .list_permissions(perfil_ativo)
+                .unwrap_or_default();
+            egui::Window::new("Permissões").open(&mut self.show_perms).show(ctx, |ui| {
+                ui.heading("Pedidos pendentes");
+                ui.label("Pedidos sem decisão são negados. Permitir salva a decisão para este site (sessão, se privado).");
+                if pendentes.is_empty() {
+                    ui.label("(nenhum)");
+                }
+                for p in &pendentes {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} · {} · {:?}", p.host, p.kind, p.profile));
+                        if ui.button("Permitir neste site").clicked() {
+                            decidir_perm = Some((p.clone(), true));
+                        }
+                        if ui.button("Bloquear").clicked() {
+                            decidir_perm = Some((p.clone(), false));
+                        }
+                    });
+                }
+                ui.separator();
+                ui.heading("Decisões salvas");
+                if perfil_ativo.is_private() {
+                    ui.label("(somente desta sessão)");
+                }
+                if salvas.is_empty() {
+                    ui.label("(nenhuma)");
+                }
+                for s in &salvas {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} · {} · {}", s.host, s.kind, if s.allow { "permitido" } else { "bloqueado" }));
+                        if ui.button("Revogar").clicked() {
+                            revogar_perm = Some((s.host.clone(), s.kind.clone()));
+                        }
+                    });
                 }
             });
+        }
+        if let Some((p, allow)) = decidir_perm {
+            if let Err(e) = self
+                .store
+                .set_permission(p.profile, &p.host, &p.kind, allow)
+            {
+                log(&format!("salvar permissão: {e}"));
+            } else {
+                let shared = self.manager.shared();
+                shared
+                    .lock()
+                    .unwrap()
+                    .pending_permissions
+                    .retain(|x| x != &p);
+                log(&format!(
+                    "permissão {} para {} ({})",
+                    if allow { "permitida" } else { "bloqueada" },
+                    p.host,
+                    p.kind
+                ));
+            }
+        }
+        if let Some((host, kind)) = revogar_perm {
+            if let Err(e) = self.store.delete_permission(perfil_ativo, &host, &kind) {
+                log(&format!("revogar permissão: {e}"));
+            }
+        }
+
+        // ---- Favoritos: exportar/importar (diálogos do sistema) ----
+        if exportar_favs {
+            match rfd::FileDialog::new()
+                .set_title("Exportar favoritos")
+                .set_file_name("prism-bookmarks.html")
+                .save_file()
+            {
+                Some(path) => {
+                    let favs = self.store.bookmarks(Profile::Normal).unwrap_or_default();
+                    let html = storage::export_bookmarks_html(&favs);
+                    match std::fs::write(&path, html) {
+                        Ok(()) => log(&format!("favoritos exportados para {}", path.display())),
+                        Err(e) => log(&format!("exportar favoritos: {e}")),
+                    }
+                }
+                None => {}
+            }
+        }
+        if importar_favs {
+            match rfd::FileDialog::new()
+                .set_title("Importar favoritos (HTML)")
+                .add_filter("HTML", &["html", "htm"])
+                .pick_file()
+            {
+                Some(path) => match std::fs::read_to_string(&path) {
+                    Ok(texto) => {
+                        let entradas = storage::import_bookmarks_html(&texto);
+                        match self.store.import_bookmarks_entries(&entradas) {
+                            Ok(n) => {
+                                log(&format!("favoritos importados: {n} de {}", path.display()))
+                            }
+                            Err(e) => log(&format!("importar favoritos: {e}")),
+                        }
+                    }
+                    Err(e) => log(&format!("ler arquivo de favoritos: {e}")),
+                },
+                None => {}
+            }
         }
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -512,11 +1146,17 @@ impl eframe::App for App {
                 let titulo = {
                     let shared = self.manager.shared();
                     let s = shared.lock().unwrap();
-                    s.nav.get(&self.manager.tabs()[self.manager.ativo()].id)
+                    s.nav
+                        .get(&self.manager.tabs()[self.manager.ativo()].id)
                         .map(|i| i.title.clone())
                         .unwrap_or_default()
                 };
-                match self.store.toggle_bookmark(Profile::Normal, &url, &titulo) {
+                match self.store.toggle_bookmark_in(
+                    Profile::Normal,
+                    &url,
+                    &titulo,
+                    &self.fav_folder.clone(),
+                ) {
                     Ok(_) => {}
                     Err(e) => log(&format!("favorito: {e}")),
                 }

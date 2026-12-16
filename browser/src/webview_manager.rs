@@ -20,12 +20,14 @@ use wry::{
     WebViewExtWindows,
 };
 
+use crate::downloads::{filename_from_url, is_dangerous, unique_path};
 use crate::home::START_HTML;
 use crate::log;
+use crate::permissions::{self, PendingPermission};
 use crate::profile::Profile;
 use crate::shields::{InterceptStats, RequestFilter};
-use crate::storage::Store;
-use crate::url::{normalize_input, parse_ipc_nav, validate_navigation_url};
+use crate::storage::{DownloadEntry, Store};
+use crate::url::{normalize_with_engine, parse_ipc_nav, validate_navigation_url};
 use crate::zoom;
 
 pub const MAX_ALIVE_TABS: usize = 6;
@@ -45,6 +47,10 @@ pub struct SharedState {
     /// (tab_id, mensagem) vindas da ponte JS→Rust. `nav:` só vale da home;
     /// `win:` (window.open roteado) vale de qualquer aba, mas só com URL http(s).
     pub pending: Vec<(String, String)>,
+    /// Pedidos de permissão sem decisão salva (negados até o usuário decidir no painel).
+    pub pending_permissions: Vec<PendingPermission>,
+    /// Downloads da sessão (privados vivem só aqui; normais são espelho do DB).
+    pub session_downloads: Vec<DownloadEntry>,
     /// Resultado do autoteste de isolamento (BROWSER_AUTOTEST_ISOLATION).
     pub iso_result: Option<String>,
 }
@@ -72,7 +78,13 @@ impl Tab {
 
 /// Retângulo físico (x, y, w, h) a partir do retângulo lógico do egui.
 /// Função pura para ser testável nos fatores de escala comuns (100/125/150/200%).
-pub fn compute_bounds(min_x: f32, min_y: f32, largura: f32, altura: f32, sf: f32) -> (i32, i32, u32, u32) {
+pub fn compute_bounds(
+    min_x: f32,
+    min_y: f32,
+    largura: f32,
+    altura: f32,
+    sf: f32,
+) -> (i32, i32, u32, u32) {
     let sf = if sf > 0.0 { sf } else { 1.0 };
     (
         (min_x * sf).round() as i32,
@@ -91,6 +103,8 @@ pub struct WebViewManager {
     store: Arc<Store>,
     filter: Arc<dyn RequestFilter>,
     stats: Arc<InterceptStats>,
+    search_engine: String,
+    download_dir_cfg: Arc<Mutex<String>>,
 }
 
 impl WebViewManager {
@@ -109,6 +123,23 @@ impl WebViewManager {
             store,
             filter,
             stats,
+            search_engine: "google".to_string(),
+            download_dir_cfg: Arc::new(Mutex::new(String::new())),
+        }
+    }
+
+    pub fn set_search_engine(&mut self, engine: String) {
+        self.search_engine = engine;
+    }
+
+    pub fn set_max_alive(&mut self, n: usize) {
+        self.max_alive = n.clamp(2, 20);
+        self.enforce_limit();
+    }
+
+    pub fn set_download_dir(&self, dir: String) {
+        if let Ok(mut g) = self.download_dir_cfg.lock() {
+            *g = dir;
         }
     }
 
@@ -153,15 +184,29 @@ impl WebViewManager {
         self.tabs[idx].ultimo_uso = self.seq;
     }
 
-    pub fn create(&mut self, frame: &mut eframe::Frame, profile: Profile, destino: Destino) -> usize {
+    pub fn create(
+        &mut self,
+        frame: &mut eframe::Frame,
+        profile: Profile,
+        destino: Destino,
+    ) -> usize {
         let prefixo = if profile.is_private() { "p" } else { "t" };
         self.seq += 1;
         let id = format!("{prefixo}{}", self.seq);
         let is_start = matches!(destino, Destino::Start);
         let wv = self.build_webview(frame, &id, profile, destino);
-        self.tabs.push(Tab { id, wv: Some(wv), profile, is_start, zoom: 1.0, ultimo_uso: self.seq });
+        self.tabs.push(Tab {
+            id,
+            wv: Some(wv),
+            profile,
+            is_start,
+            zoom: 1.0,
+            ultimo_uso: self.seq,
+        });
         let idx = self.tabs.len() - 1;
-        log(&format!("aba criada idx={idx} perfil={profile:?} start={is_start}"));
+        log(&format!(
+            "aba criada idx={idx} perfil={profile:?} start={is_start}"
+        ));
         idx
     }
 
@@ -195,7 +240,9 @@ impl WebViewManager {
                 let _ = wv.zoom(zoom_salvo);
             }
             self.tabs[idx].wv = Some(wv);
-            log(&format!("aba {id} restaurada (estava suspensa) zoom={zoom_salvo:.2}"));
+            log(&format!(
+                "aba {id} restaurada (estava suspensa) zoom={zoom_salvo:.2}"
+            ));
         }
         self.ativo = idx;
         self.touch(idx);
@@ -206,7 +253,9 @@ impl WebViewManager {
         if idx < self.tabs.len() && self.tabs[idx].wv.is_some() {
             let id = self.tabs[idx].id.clone();
             self.tabs[idx].wv = None;
-            log(&format!("aba {id} suspensa (WebView destruída; estado preservado)"));
+            log(&format!(
+                "aba {id} suspensa (WebView destruída; estado preservado)"
+            ));
         }
     }
 
@@ -247,9 +296,11 @@ impl WebViewManager {
     }
 
     pub fn navegar(&mut self, idx: usize, entrada: &str) -> bool {
-        let url = normalize_input(entrada);
+        let url = normalize_with_engine(entrada, &self.search_engine);
         if !validate_navigation_url(&url) {
-            log(&format!("navegação rejeitada (URL inválida/esquema não permitido): {entrada:?}"));
+            log(&format!(
+                "navegação rejeitada (URL inválida/esquema não permitido): {entrada:?}"
+            ));
             return false;
         }
         if idx >= self.tabs.len() {
@@ -268,7 +319,10 @@ impl WebViewManager {
                 }
             }
             None => {
-                log(&format!("navegar: aba {} suspensa (ative-a antes)", self.tabs[idx].id));
+                log(&format!(
+                    "navegar: aba {} suspensa (ative-a antes)",
+                    self.tabs[idx].id
+                ));
                 false
             }
         }
@@ -282,7 +336,11 @@ impl WebViewManager {
         self.tabs[idx].zoom = valor;
         if let Some(wv) = &self.tabs[idx].wv {
             match wv.zoom(valor) {
-                Ok(()) => log(&format!("zoom [{}] = {:.0}%", self.tabs[idx].id, valor * 100.0)),
+                Ok(()) => log(&format!(
+                    "zoom [{}] = {:.0}%",
+                    self.tabs[idx].id,
+                    valor * 100.0
+                )),
                 Err(e) => log(&format!("zoom falhou: {e:?}")),
             }
         }
@@ -293,13 +351,21 @@ impl WebViewManager {
             return;
         }
         let atual = self.tabs[idx].zoom;
-        let alvo = if dir > 0 { zoom::next_level(atual) } else { zoom::prev_level(atual) };
+        let alvo = if dir > 0 {
+            zoom::next_level(atual)
+        } else {
+            zoom::prev_level(atual)
+        };
         if let Some(n) = alvo {
             self.aplicar_zoom(idx, n);
         }
     }
 
-    pub fn aplicar_layout(&mut self, ctx: &eframe::egui::Context, ultimo: &mut Option<(i32, i32, u32, u32)>) {
+    pub fn aplicar_layout(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        ultimo: &mut Option<(i32, i32, u32, u32)>,
+    ) {
         let rect = ctx.available_rect();
         let sf = ctx.pixels_per_point();
         let atual = compute_bounds(rect.min.x, rect.min.y, rect.width(), rect.height(), sf);
@@ -313,8 +379,14 @@ impl WebViewManager {
                 if i == self.ativo {
                     let _ = wv.set_visible(true);
                     let _ = wv.set_bounds(Rect {
-                        position: winit::dpi::Position::Physical(winit::dpi::PhysicalPosition { x, y }),
-                        size: winit::dpi::Size::Physical(winit::dpi::PhysicalSize { width: w, height: h }),
+                        position: winit::dpi::Position::Physical(winit::dpi::PhysicalPosition {
+                            x,
+                            y,
+                        }),
+                        size: winit::dpi::Size::Physical(winit::dpi::PhysicalSize {
+                            width: w,
+                            height: h,
+                        }),
                     });
                 } else {
                     let _ = wv.set_visible(false);
@@ -380,17 +452,24 @@ impl WebViewManager {
                     self.tabs[idx].is_start && (url_nav.is_empty() || url_nav == "about:blank")
                 };
                 if !em_home {
-                    log(&format!("IPC nav: rejeitado (origem não é a home) de {tab_id}"));
+                    log(&format!(
+                        "IPC nav: rejeitado (origem não é a home) de {tab_id}"
+                    ));
                     continue;
                 }
                 match parse_ipc_nav(&msg) {
                     Some(url) => {
                         self.navegar(idx, &url);
                     }
-                    None => log(&format!("IPC nav: rejeitado (formato/URL inválida) de {tab_id}")),
+                    None => log(&format!(
+                        "IPC nav: rejeitado (formato/URL inválida) de {tab_id}"
+                    )),
                 }
             } else {
-                log(&format!("IPC rejeitado (mensagem não reconhecida) de {tab_id}: {:.40}", msg));
+                log(&format!(
+                    "IPC rejeitado (mensagem não reconhecida) de {tab_id}: {:.40}",
+                    msg
+                ));
             }
         }
     }
@@ -420,7 +499,14 @@ impl WebViewManager {
         let shared_title = self.shared.clone();
         let shared_load = self.shared.clone();
         let shared_nw = self.shared.clone();
+        let shared_perm_base = shared_title.clone();
+        let id_perm_base = id.to_string();
+        let shared_dl_base = shared_load.clone();
+        let shared_dc_base = shared_load.clone();
         let store = self.store.clone();
+        let store_perm_base = store.clone();
+        let store_dl_base = store.clone();
+        let store_dc_base = store.clone();
         let id_ipc = id.to_string();
         let id_load = id.to_string();
         let id_title = id.to_string();
@@ -462,12 +548,128 @@ impl WebViewManager {
                     }
                 }
                 let nome_ev = if finished { "Finished" } else { "Started" };
-                log(&format!("[load:{id_load}] {nome_ev} {url}"));
+                let url_log = if profile.is_private() {
+                    crate::permissions::host_of(&url)
+                } else {
+                    url.clone()
+                };
+                log(&format!("[load:{id_load}] {nome_ev} {url_log}"));
             })
-            // Permissões (câmera/microfone/localização/notificações): negadas por padrão.
-            .with_permission_handler(|kind| {
-                log(&format!("permissão negada por padrão: {kind:?}"));
-                PermissionResponse::Deny
+            // Permissões: decisão salva vence; sem decisão, nega e enfileira p/ o painel.
+            .with_permission_handler({
+                let shared_perm = shared_perm_base;
+                let store_perm = store_perm_base;
+                let id_perm = id_perm_base;
+                move |kind| {
+                    let url_atual = {
+                        let s = shared_perm.lock().unwrap();
+                        s.nav
+                            .get(&id_perm)
+                            .map(|i| i.url.clone())
+                            .unwrap_or_default()
+                    };
+                    let allow = {
+                        let mut s = shared_perm.lock().unwrap();
+                        permissions::decide(
+                            &store_perm,
+                            &mut s.pending_permissions,
+                            &id_perm,
+                            profile,
+                            &url_atual,
+                            &kind,
+                        )
+                    };
+                    log(&format!(
+                        "permissão {} ({kind}) host={}",
+                        if allow {
+                            "permitida (decisão salva)"
+                        } else {
+                            "negada"
+                        },
+                        permissions::host_of(&url_atual)
+                    ));
+                    if allow {
+                        PermissionResponse::Allow
+                    } else {
+                        PermissionResponse::Deny
+                    }
+                }
+            })
+            .with_download_started_handler({
+                let shared_dl = shared_dl_base;
+                let store_dl = store_dl_base;
+                let cfg_dl = self.download_dir_cfg.clone();
+                move |url: String, dest_path: &mut std::path::PathBuf| {
+                    let filename = filename_from_url(&url);
+                    let dir_cfg = cfg_dl.lock().map(|g| g.clone()).unwrap_or_default();
+                    let dir = resolve_download_dir(&dir_cfg);
+                    let _ = std::fs::create_dir_all(&dir);
+                    let path = unique_path(&dir, &filename);
+                    *dest_path = path.clone();
+                    let dangerous = is_dangerous(&filename);
+                    let db_id = store_dl
+                        .record_download_start(
+                            profile,
+                            &url,
+                            &path.to_string_lossy(),
+                            &filename,
+                            dangerous,
+                        )
+                        .unwrap_or(0);
+                    if let Ok(mut s) = shared_dl.lock() {
+                        let mem_id = if db_id == 0 {
+                            -(s.session_downloads.len() as i64 + 1)
+                        } else {
+                            db_id
+                        };
+                        s.session_downloads.push(DownloadEntry {
+                            id: mem_id,
+                            url: url.clone(),
+                            path: path.to_string_lossy().into_owned(),
+                            filename: filename.clone(),
+                            state: "downloading".to_string(),
+                            dangerous,
+                            ts: 0,
+                            profile: profile.as_str().to_string(),
+                        });
+                    }
+                    if profile.is_private() {
+                        log(&format!("download iniciado (privado): {filename}"));
+                    } else {
+                        log(&format!(
+                            "download iniciado: {filename} -> {}",
+                            path.display()
+                        ));
+                    }
+                    true
+                }
+            })
+            .with_download_completed_handler({
+                let shared_dc = shared_dc_base;
+                let store_dc = store_dc_base;
+                move |_url: String, path_opt: Option<std::path::PathBuf>, success: bool| {
+                    let path_str = path_opt
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut db_id = 0i64;
+                    if let Ok(mut s) = shared_dc.lock() {
+                        if let Some(e) = s.session_downloads.iter_mut().find(|e| e.path == path_str)
+                        {
+                            e.state = if success { "completed" } else { "failed" }.to_string();
+                            db_id = e.id;
+                        }
+                    }
+                    if db_id > 0 {
+                        if let Err(e) = store_dc.complete_download(db_id, success) {
+                            log(&format!("download (DB): {e}"));
+                        }
+                    }
+                    log(&format!(
+                        "download {}: {}",
+                        if success { "concluído" } else { "falhou" },
+                        path_str
+                    ));
+                }
             })
             // window.open: nunca abre janela/chrome nova; volta como navegação validada.
             .with_new_window_req_handler(move |url, _features| {
@@ -488,9 +690,29 @@ impl WebViewManager {
         let wv = b.build_as_child(&*frame).expect("criar webview");
         let core: ICoreWebView2 = wv.webview();
         let env: ICoreWebView2Environment = wv.environment();
-        crate::platform::register_interception(&core, &env, profile, self.filter.clone(), self.stats.clone());
+        crate::platform::register_interception(
+            &core,
+            &env,
+            profile,
+            self.filter.clone(),
+            self.stats.clone(),
+        );
         wv
     }
+}
+
+/// Pasta de downloads: configuração do usuário ou `%USERPROFILE%\Downloads`.
+fn resolve_download_dir(cfg: &str) -> std::path::PathBuf {
+    let cfg = cfg.trim();
+    if !cfg.is_empty() {
+        return std::path::PathBuf::from(cfg);
+    }
+    if let Ok(u) = std::env::var("USERPROFILE") {
+        return std::path::PathBuf::from(u).join("Downloads");
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("downloads")
 }
 
 #[cfg(test)]
@@ -500,10 +722,22 @@ mod tests {
     #[test]
     fn bounds_nos_fatores_comuns() {
         // 1100x700 lógicos a partir de (0, 22)
-        assert_eq!(compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.0), (0, 22, 1100, 700));
-        assert_eq!(compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.25), (0, 28, 1375, 875));
-        assert_eq!(compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.5), (0, 33, 1650, 1050));
-        assert_eq!(compute_bounds(0.0, 22.0, 1100.0, 700.0, 2.0), (0, 44, 2200, 1400));
+        assert_eq!(
+            compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.0),
+            (0, 22, 1100, 700)
+        );
+        assert_eq!(
+            compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.25),
+            (0, 28, 1375, 875)
+        );
+        assert_eq!(
+            compute_bounds(0.0, 22.0, 1100.0, 700.0, 1.5),
+            (0, 33, 1650, 1050)
+        );
+        assert_eq!(
+            compute_bounds(0.0, 22.0, 1100.0, 700.0, 2.0),
+            (0, 44, 2200, 1400)
+        );
         assert_eq!(compute_bounds(0.0, 0.0, 0.0, 0.0, 0.0), (0, 0, 1, 1));
     }
 }

@@ -1,0 +1,103 @@
+//! Configurações do usuário, persistidas na tabela `settings` do SQLite.
+//! Toda opção exposta na UI tem de passar por aqui (nada de estado só em memória
+//! fingindo persistir).
+
+use crate::storage::Store;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// "google" | "ddg" | "bing" — usado pela barra de endereço.
+    pub search_engine: String,
+    /// "" ou "start" = página inicial interna; senão URL http(s) aberta em nova aba.
+    pub home_page: String,
+    /// Pasta de downloads; vazio = pasta Downloads do usuário.
+    pub download_dir: String,
+    /// Máximo de WebViews vivas (suspensão LRU).
+    pub max_alive_tabs: usize,
+    /// Restaurar as abas da última sessão ao abrir.
+    pub restore_session: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            search_engine: "google".to_string(),
+            home_page: String::new(),
+            download_dir: String::new(),
+            max_alive_tabs: 6,
+            restore_session: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(store: &Store) -> Self {
+        let mut s = Settings::default();
+        if let Some(v) = store.get_setting("search_engine") {
+            if matches!(v.as_str(), "google" | "ddg" | "bing") {
+                s.search_engine = v;
+            }
+        }
+        if let Some(v) = store.get_setting("home_page") {
+            s.home_page = v;
+        }
+        if let Some(v) = store.get_setting("download_dir") {
+            s.download_dir = v;
+        }
+        if let Some(v) = store.get_setting("max_alive_tabs") {
+            if let Ok(n) = v.parse::<usize>() {
+                s.max_alive_tabs = n.clamp(2, 20);
+            }
+        }
+        if let Some(v) = store.get_setting("restore_session") {
+            s.restore_session = v == "1";
+        }
+        s
+    }
+
+    pub fn save(&self, store: &Store) -> Result<(), String> {
+        store.set_setting("search_engine", &self.search_engine)?;
+        store.set_setting("home_page", &self.home_page)?;
+        store.set_setting("download_dir", &self.download_dir)?;
+        store.set_setting(
+            "max_alive_tabs",
+            &self.max_alive_tabs.clamp(2, 20).to_string(),
+        )?;
+        store.set_setting(
+            "restore_session",
+            if self.restore_session { "1" } else { "0" },
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_e_roundtrip() {
+        let s = Store::open_in_memory();
+        let padrao = Settings::load(&s);
+        assert_eq!(padrao.search_engine, "google");
+        assert_eq!(padrao.max_alive_tabs, 6);
+        assert!(padrao.restore_session);
+
+        let custom = Settings {
+            search_engine: "ddg".into(),
+            home_page: "https://example.com".into(),
+            download_dir: "D:\\\\Downloads".into(),
+            max_alive_tabs: 3,
+            restore_session: false,
+        };
+        custom.save(&s).unwrap();
+        assert_eq!(Settings::load(&s), custom);
+    }
+
+    #[test]
+    fn motor_invalido_cai_para_google() {
+        let s = Store::open_in_memory();
+        s.set_setting("search_engine", "yahoo-inexistente").unwrap();
+        assert_eq!(Settings::load(&s).search_engine, "google");
+    }
+}
