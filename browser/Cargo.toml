@@ -8,7 +8,8 @@ eframe = "0.33"
 http = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
 winit = "0.30"
 wry = "0.58"
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_System_Com"] }
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_System_Threading", "Win32_System_ProcessStatus"] }

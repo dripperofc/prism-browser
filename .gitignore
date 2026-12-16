@@ -5,3 +5,5 @@ target/
 build-erros*.txt
 browser-data.json
 EBWebView/
+
+browser-data.json.migrated
