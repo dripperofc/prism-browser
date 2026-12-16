@@ -656,13 +656,11 @@ impl WebViewManager {
                             profile: profile.as_str().to_string(),
                         });
                     }
+                    // Log só com o nome do arquivo — nunca o caminho completo do usuário.
                     if profile.is_private() {
                         log(&format!("download iniciado (privado): {filename}"));
                     } else {
-                        log(&format!(
-                            "download iniciado: {filename} -> {}",
-                            path.display()
-                        ));
+                        log(&format!("download iniciado: {filename}"));
                     }
                     true
                 }
@@ -687,10 +685,13 @@ impl WebViewManager {
                             log(&format!("download (DB): {e}"));
                         }
                     }
+                    let nome_log = std::path::Path::new(&path_str)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "desconhecido".to_string());
                     log(&format!(
-                        "download {}: {}",
-                        if success { "concluído" } else { "falhou" },
-                        path_str
+                        "download {}: {nome_log}",
+                        if success { "concluído" } else { "falhou" }
                     ));
                 }
             })

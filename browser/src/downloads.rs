@@ -20,10 +20,13 @@ pub fn is_dangerous(filename: &str) -> bool {
 }
 
 /// Nome de arquivo para uma URL de download. Cai para `download` se a URL não tiver nome.
+/// Nunca confia no nome cru: decodifica **e descarta qualquer componente de caminho**
+/// (`%2e%2e%2fsegredo` vira `segredo`, `a/b/c.txt` vira `c.txt`) — sem path traversal.
 pub fn filename_from_url(url: &str) -> String {
     let sem_query = url.split(['?', '#']).next().unwrap_or(url);
     let ultimo = sem_query.rsplit('/').next().unwrap_or("");
     let dec = percent_decode(ultimo);
+    let dec = dec.rsplit(['/', '\\']).next().unwrap_or("").to_string();
     let limpo: String = dec
         .chars()
         .map(|c| {
@@ -95,6 +98,30 @@ mod tests {
         assert!(is_dangerous("x.MSI"));
         assert!(!is_dangerous("foto.png"));
         assert!(!is_dangerous("sem-extensao"));
+    }
+
+    #[test]
+    fn nome_nao_escapa_da_pasta() {
+        // traversal via percent-encoding e separadores crus
+        assert_eq!(
+            filename_from_url("https://x.com/%2e%2e%2fsegredo.txt"),
+            "segredo.txt"
+        );
+        assert_eq!(
+            filename_from_url("https://x.com/a/../../etc/passwd"),
+            "passwd"
+        );
+        assert_eq!(
+            filename_from_url("https://x.com/..%5c..%5cevil.exe"),
+            "evil.exe"
+        );
+        assert_eq!(filename_from_url("https://x.com/%2e%2e%2f"), "download");
+        let dir = std::path::Path::new("C:\\pasta");
+        let p = unique_path(
+            dir,
+            &filename_from_url("https://x.com/%2e%2e%2fsegredo.txt"),
+        );
+        assert!(p.starts_with(dir));
     }
 
     #[test]

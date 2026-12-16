@@ -12,6 +12,25 @@ use wry::PermissionKind;
 use crate::profile::Profile;
 use crate::storage::Store;
 
+/// Origem completa (esquema + host + porta explícita) de uma URL;
+/// "" se não for http(s). É a chave das decisões de permissão persistidas.
+pub fn origin_of(url: &str) -> String {
+    let lower = url.to_ascii_lowercase();
+    let (scheme, resto) = if let Some(r) = lower.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        return String::new();
+    };
+    let hostport = resto.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = hostport.rsplit('@').next().unwrap_or(hostport);
+    if hostport.is_empty() {
+        return String::new();
+    }
+    format!("{scheme}://{hostport}")
+}
+
 /// Host (sem porta/usuário/caminho) de uma URL; "" se não for http(s).
 pub fn host_of(url: &str) -> String {
     let lower = url.to_ascii_lowercase();
@@ -50,7 +69,7 @@ pub fn decide(
     current_url: &str,
     kind: &PermissionKind,
 ) -> bool {
-    let host = host_of(current_url);
+    let host = origin_of(current_url);
     let nome = kind_name(kind);
     match store.permission_decision(profile, &host, &nome) {
         Some(allow) => allow,
@@ -87,6 +106,40 @@ mod tests {
     }
 
     #[test]
+    fn origem_completa_distingue_esquema_e_porta() {
+        assert_eq!(
+            origin_of("https://ex.com:8443/a?b=1"),
+            "https://ex.com:8443"
+        );
+        assert_eq!(origin_of("http://user@ex.com/a"), "http://ex.com");
+        assert_eq!(origin_of("about:blank"), "");
+
+        let s = Store::open_in_memory();
+        let mut pendentes = Vec::new();
+        s.set_permission(Profile::Normal, "https://ex.com", "camera", true)
+            .unwrap();
+        // mesma origem → permite
+        assert!(decide(
+            &s,
+            &mut pendentes,
+            "t",
+            Profile::Normal,
+            "https://ex.com/x",
+            &PermissionKind::Camera
+        ));
+        // http (outra origem) → nega e enfileira com a origem http
+        assert!(!decide(
+            &s,
+            &mut pendentes,
+            "t",
+            Profile::Normal,
+            "http://ex.com/x",
+            &PermissionKind::Camera
+        ));
+        assert_eq!(pendentes[0].host, "http://ex.com");
+    }
+
+    #[test]
     fn sem_decisao_nega_e_enfileira() {
         let s = Store::open_in_memory();
         let mut pendentes = Vec::new();
@@ -100,11 +153,11 @@ mod tests {
         );
         assert!(!ok);
         assert_eq!(pendentes.len(), 1);
-        assert_eq!(pendentes[0].host, "ex.com");
+        assert_eq!(pendentes[0].host, "https://ex.com");
         assert_eq!(pendentes[0].kind, "camera");
 
         // após salvar a decisão, o próximo pedido usa a decisão salva
-        s.set_permission(Profile::Normal, "ex.com", "camera", true)
+        s.set_permission(Profile::Normal, "https://ex.com", "camera", true)
             .unwrap();
         let ok2 = decide(
             &s,
