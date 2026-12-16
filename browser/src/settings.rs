@@ -19,6 +19,14 @@ pub struct Settings {
     pub max_alive_tabs: usize,
     /// Restaurar as abas da última sessão ao abrir.
     pub restore_session: bool,
+    /// Tema da interface: "dark" (padrão) ou "light".
+    pub theme: String,
+    /// Enviar cabeçalho "DNT: 1" nas requisições.
+    pub dnt: bool,
+    /// Bloquear cookies de terceiros.
+    pub block_third_party_cookies: bool,
+    /// Mostrar barra de favoritos abaixo da toolbar.
+    pub show_bookmarks_bar: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +39,10 @@ impl Default for Settings {
             max_alive_tabs: 6,
             // Padrão: abrir só a Home ao executar (restaurar sessão é opt-in nas Configurações).
             restore_session: false,
+            theme: "dark".to_string(),
+            dnt: false,
+            block_third_party_cookies: false,
+            show_bookmarks_bar: true,
         }
     }
 }
@@ -60,6 +72,20 @@ impl Settings {
         if let Some(v) = store.get_setting("restore_session") {
             s.restore_session = v == "1";
         }
+        if let Some(v) = store.get_setting("theme") {
+            if matches!(v.as_str(), "dark" | "light") {
+                s.theme = v;
+            }
+        }
+        if let Some(v) = store.get_setting("dnt") {
+            s.dnt = v == "1";
+        }
+        if let Some(v) = store.get_setting("block_third_party_cookies") {
+            s.block_third_party_cookies = v == "1";
+        }
+        if let Some(v) = store.get_setting("show_bookmarks_bar") {
+            s.show_bookmarks_bar = v == "1";
+        }
         s
     }
 
@@ -75,6 +101,20 @@ impl Settings {
         store.set_setting(
             "restore_session",
             if self.restore_session { "1" } else { "0" },
+        )?;
+        store.set_setting("theme", &self.theme)?;
+        store.set_setting("dnt", if self.dnt { "1" } else { "0" })?;
+        store.set_setting(
+            "block_third_party_cookies",
+            if self.block_third_party_cookies {
+                "1"
+            } else {
+                "0"
+            },
+        )?;
+        store.set_setting(
+            "show_bookmarks_bar",
+            if self.show_bookmarks_bar { "1" } else { "0" },
         )?;
         Ok(())
     }
@@ -99,6 +139,10 @@ mod tests {
             download_dir: "D:\\\\Downloads".into(),
             max_alive_tabs: 3,
             restore_session: false,
+            theme: "dark".into(),
+            dnt: true,
+            block_third_party_cookies: true,
+            show_bookmarks_bar: false,
         };
         custom.save(&s).unwrap();
         assert_eq!(Settings::load(&s), custom);

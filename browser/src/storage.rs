@@ -24,6 +24,8 @@ pub struct Entry {
     pub title: String,
     #[serde(default)]
     pub folder: String,
+    #[serde(default)]
+    pub ts: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,7 +352,7 @@ impl Store {
         let c = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = c
             .prepare(
-                "SELECT url,title FROM history WHERE profile='normal' ORDER BY id DESC LIMIT ?1",
+                "SELECT url,title,ts FROM history WHERE profile='normal' ORDER BY id DESC LIMIT ?1",
             )
             .map_err(|e| format!("preparar history: {e}"))?;
         let rows = stmt
@@ -359,6 +361,7 @@ impl Store {
                     url: r.get(0)?,
                     title: r.get(1)?,
                     folder: String::new(),
+                    ts: r.get::<_, i64>(2).unwrap_or(0),
                 })
             })
             .map_err(|e| format!("history: {e}"))?;
@@ -395,6 +398,7 @@ impl Store {
                     url: r.get(0)?,
                     title: r.get(1)?,
                     folder: r.get(2)?,
+                    ts: 0,
                 })
             })
             .map_err(|e| format!("bookmarks: {e}"))?;
@@ -855,6 +859,7 @@ pub fn import_bookmarks_html(texto: &str) -> Vec<Entry> {
                         url: url_limpo,
                         title: titulo,
                         folder: pasta.clone(),
+                        ts: 0,
                     });
                 }
                 i = depois_url.max(i + 2);
@@ -927,14 +932,11 @@ mod tests {
         let n = s.import_legacy_entries(&hist, &favs).unwrap();
         assert_eq!(n, 2);
         assert_eq!(s.count_profile(Profile::Normal).unwrap(), (1, 1));
-        assert_eq!(
-            s.history(Profile::Normal, 5).unwrap()[0],
-            Entry {
-                url: "https://old.com/".into(),
-                title: "Old".into(),
-                folder: String::new()
-            }
-        );
+        let h = s.history(Profile::Normal, 5).unwrap();
+        assert_eq!(h[0].url, "https://old.com/");
+        assert_eq!(h[0].title, "Old");
+        assert_eq!(h[0].folder, "");
+        assert!(h[0].ts > 0);
     }
 
     #[test]
@@ -1015,11 +1017,13 @@ mod tests {
                 url: "https://a.com/?x=1&y=2".into(),
                 title: "A <B>".into(),
                 folder: String::new(),
+                ts: 0,
             },
             Entry {
                 url: "https://b.com/".into(),
                 title: "Bee".into(),
                 folder: "Trabalho".into(),
+                ts: 0,
             },
         ];
         let html = export_bookmarks_html(&entradas);

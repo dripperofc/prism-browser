@@ -37,6 +37,7 @@ pub struct NavInfo {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    pub progress: f32,
 }
 
 /// Estado trocado com os handlers das WebViews (thread principal do WebView2
@@ -537,17 +538,19 @@ impl WebViewManager {
             })
             .with_on_page_load_handler(move |ev, url| {
                 let finished = matches!(ev, PageLoadEvent::Finished);
+                let mut s = shared_load.lock().unwrap();
+                let info = s.nav.entry(id_load.clone()).or_default();
+                info.url = url.clone();
+                info.loading = !finished;
+                info.progress = if finished { 1.0 } else { 0.0 };
                 let para_gravar: Option<(String, String)> = {
-                    let mut s = shared_load.lock().unwrap();
-                    let info = s.nav.entry(id_load.clone()).or_default();
-                    info.url = url.clone();
-                    info.loading = !finished;
                     if finished && validate_navigation_url(&url) {
                         Some((url.clone(), info.title.clone()))
                     } else {
                         None
                     }
                 };
+                drop(s);
                 if let Some((u, t)) = para_gravar {
                     // A Store também se recusa a gravar para perfil privado.
                     if let Err(e) = store.record_history(profile, &u, &t) {
