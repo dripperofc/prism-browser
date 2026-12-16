@@ -107,6 +107,17 @@ struct App {
     dnt: bool,
     block_third_party_cookies: bool,
     show_bookmarks_bar: bool,
+    ultimo_frame: Option<Instant>,
+    pior_frame_ms: f64,
+    move_stage: u8,
+    move_ultimo: Option<Instant>,
+    addr_hold: bool,
+    cache_favs: Vec<storage::Entry>,
+    cache_favs_at: Option<Instant>,
+    cache_hist: Vec<storage::Entry>,
+    cache_hist_at: Option<Instant>,
+    last_session_check: Option<Instant>,
+    tema_aplicado: String,
 }
 
 impl App {
@@ -182,11 +193,60 @@ impl App {
             dnt,
             block_third_party_cookies,
             show_bookmarks_bar,
+            ultimo_frame: None,
+            pior_frame_ms: 0.0,
+            move_stage: 0,
+            move_ultimo: None,
+            addr_hold: false,
+            cache_favs: Vec::new(),
+            cache_favs_at: None,
+            cache_hist: Vec::new(),
+            cache_hist_at: None,
+            last_session_check: None,
+            tema_aplicado: String::new(),
         }
+    }
+
+    /// Favoritos do perfil normal com cache de 2s (evita SQL a cada frame,
+    /// o que pesava durante repaint contínuo, ex.: arrastar a janela).
+    fn favoritos_cache(&mut self) -> Vec<storage::Entry> {
+        let fresco = self
+            .cache_favs_at
+            .map(|t| t.elapsed() < std::time::Duration::from_secs(2))
+            .unwrap_or(false);
+        if !fresco {
+            self.cache_favs = self.store.bookmarks(Profile::Normal).unwrap_or_default();
+            self.cache_favs_at = Some(Instant::now());
+        }
+        self.cache_favs.clone()
+    }
+
+    fn historico_cache(&mut self, profile: Profile) -> Vec<storage::Entry> {
+        if profile.is_private() {
+            return Vec::new();
+        }
+        let fresco = self
+            .cache_hist_at
+            .map(|t| t.elapsed() < std::time::Duration::from_secs(2))
+            .unwrap_or(false);
+        if !fresco {
+            self.cache_hist = self.store.history(Profile::Normal, 500).unwrap_or_default();
+            self.cache_hist_at = Some(Instant::now());
+        }
+        self.cache_hist.clone()
     }
 
     /// Salva a sessão normal (abas normais não-home) se mudou — no máx. a cada 2s.
     fn salvar_sessao_se_mudou(&mut self) {
+        // Throttle da própria checagem (snapshot+serde a cada frame pesava no arraste).
+        let deve_checar = self
+            .last_session_check
+            .map(|t| t.elapsed() >= std::time::Duration::from_millis(500))
+            .unwrap_or(true);
+        if !deve_checar {
+            return;
+        }
+        self.last_session_check = Some(Instant::now());
         if !self.settings.restore_session {
             return;
         }
@@ -432,6 +492,42 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Diagnóstico de travamento: registra frames muito lentos.
+        {
+            let agora = Instant::now();
+            if let Some(prev) = self.ultimo_frame {
+                let dt_ms = prev.elapsed().as_secs_f64() * 1000.0;
+                if dt_ms > self.pior_frame_ms {
+                    self.pior_frame_ms = dt_ms;
+                }
+                if dt_ms > 300.0 {
+                    log(&format!("FRAME_LENTO dt={dt_ms:.0}ms"));
+                }
+            }
+            self.ultimo_frame = Some(agora);
+        }
+        // Autoteste de movimento (BROWSER_AUTOTEST_MOVE=1): move a janela
+        // programaticamente para reproduzir travamento ao arrastar.
+        if std::env::var("BROWSER_AUTOTEST_MOVE").is_ok() && self.move_stage < 12 {
+            let deve = self
+                .move_ultimo
+                .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
+                .unwrap_or(true);
+            if deve {
+                let (x, y) = if self.move_stage % 2 == 0 {
+                    (220.0, 160.0)
+                } else {
+                    (520.0, 320.0)
+                };
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+                log(&format!(
+                    "AUTOTEST_MOVE stage={} -> ({x},{y})",
+                    self.move_stage
+                ));
+                self.move_stage += 1;
+                self.move_ultimo = Some(Instant::now());
+            }
+        }
         if self.manager.is_empty() {
             self.criado_em = Some(Instant::now());
             let isolamento = std::env::var("BROWSER_AUTOTEST_ISOLATION").is_ok();
@@ -522,11 +618,14 @@ impl eframe::App for App {
         }
         self.medir();
 
-        // Aplica o tema visual (escuro/claro) em toda a janela.
-        if self.settings.theme == "light" {
-            ctx.set_visuals(egui::Visuals::light());
-        } else {
-            ctx.set_visuals(egui::Visuals::dark());
+        // Aplica o tema visual só quando ele muda (set_visuals todo frame custava no repaint).
+        if self.tema_aplicado != self.settings.theme {
+            if self.settings.theme == "light" {
+                ctx.set_visuals(egui::Visuals::light());
+            } else {
+                ctx.set_visuals(egui::Visuals::dark());
+            }
+            self.tema_aplicado = self.settings.theme.clone();
         }
 
         // Atalhos: zoom (imediato) + ações com frame (adiadas via flags).
@@ -707,9 +806,34 @@ impl eframe::App for App {
         }
 
         let perfil_ativo = self.manager.active_profile();
+        // Snapshot único do nav por frame (um lock em vez de um por aba/widget).
+        let nav_snap = {
+            let shared = self.manager.shared();
+            let v = shared.lock().unwrap().nav.clone();
+            v
+        };
         let titulos: Vec<String> = (0..self.manager.len())
-            .map(|i| self.manager.titulo(i))
+            .map(|i| {
+                let tab = &self.manager.tabs()[i];
+                match nav_snap.get(&tab.id) {
+                    Some(info) if !info.title.is_empty() => info.title.clone(),
+                    Some(info) if !info.url.is_empty() => info.url.clone(),
+                    _ => match tab.profile {
+                        Profile::Private => "Nova aba privada".to_string(),
+                        Profile::Normal => "Nova aba".to_string(),
+                    },
+                }
+            })
             .collect();
+        let (url_ativa_snap, carregando_snap) = if self.manager.is_empty() {
+            (String::new(), false)
+        } else {
+            let id = self.manager.tabs()[self.manager.ativo()].id.clone();
+            match nav_snap.get(&id) {
+                Some(info) => (info.url.clone(), info.loading),
+                None => (String::new(), false),
+            }
+        };
 
         egui::TopBottomPanel::top("chrome").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -863,18 +987,38 @@ impl eframe::App for App {
                         .hint_text("Buscar no Google ou digitar endereço")
                         .desired_width(f32::INFINITY),
                 );
+                if resp.clicked() {
+                    // Clique na barra: além do foco do egui, reacende o foco
+                    // da janela do Prism (o teclado pode estar com a WebView filha).
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    resp.request_focus();
+                    self.addr_hold = true;
+                    log("addr clicado");
+                }
+                if resp.gained_focus() {
+                    self.addr_hold = true;
+                    log("addr ganhou foco");
+                }
+                if resp.lost_focus() {
+                    self.addr_hold = false;
+                    log(&format!("addr perdeu foco (texto={:?})", self.addr));
+                }
                 if self.focus_addr {
                     resp.request_focus();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.addr_hold = true;
                     self.focus_addr = false;
                 }
-                let editing = resp.has_focus();
+                // addr_hold protege a digitação mesmo se has_focus piscar por
+                // um frame (a sincronização de URL não pode atropelar o texto).
+                let editing = resp.has_focus() || self.addr_hold;
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     ir_para = Some(self.addr.clone());
                 }
                 if ui.button("Ir").clicked() {
                     ir_para = Some(self.addr.clone());
                 }
-                let url = self.manager.url_atual();
+                let url = url_ativa_snap.clone();
                 // Indicador de segurança HTTPS (cadeado).
                 let seguro = url.starts_with("https://");
                 let cadeado = if seguro { "🔒" } else { "⚠" };
@@ -912,7 +1056,7 @@ impl eframe::App for App {
         if self.show_bookmarks_bar && !perfil_ativo.is_private() {
             egui::TopBottomPanel::top("bookmarks_bar").show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let favs = self.store.bookmarks(Profile::Normal).unwrap_or_default();
+                    let favs = self.favoritos_cache();
                     let raiz: Vec<&crate::storage::Entry> =
                         favs.iter().filter(|e| e.folder.is_empty()).collect();
                     for e in raiz {
@@ -939,7 +1083,7 @@ impl eframe::App for App {
                     ui.label("Aba privada: nada é salvo (histórico do perfil fica na sessão normal).");
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.hist_query).hint_text("Buscar no histórico…"));
-                let hist = self.store.history(perfil_ativo, 500).unwrap_or_default();
+                let hist = self.historico_cache(perfil_ativo);
                 let q = self.hist_query.trim().to_ascii_lowercase();
                 // Agrupa por data (dd/mm/yyyy).
                 let mut por_data: std::collections::BTreeMap<String, Vec<&crate::storage::Entry>> = std::collections::BTreeMap::new();
@@ -1146,7 +1290,11 @@ impl eframe::App for App {
                     if perfil_ativo.is_private() {
                         ui.label("Aba privada: favoritos normais não são acessados aqui.");
                     }
-                    let favs = self.store.bookmarks(perfil_ativo).unwrap_or_default();
+                    let favs = if perfil_ativo.is_private() {
+                        Vec::new()
+                    } else {
+                        self.favoritos_cache()
+                    };
                     let mut pastas: Vec<String> = vec![String::new()];
                     for e in &favs {
                         if !pastas.contains(&e.folder) {
@@ -1590,23 +1738,14 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             let (seen, blocked, avg_us) = self.stats.snapshot(perfil_ativo);
-            let carregando = {
-                if self.manager.is_empty() {
-                    false
-                } else {
-                    let id = self.manager.tabs()[self.manager.ativo()].id.clone();
-                    let shared = self.manager.shared();
-                    let s = shared.lock().unwrap();
-                    s.nav.get(&id).map(|i| i.loading).unwrap_or(false)
-                }
-            };
+            let carregando = carregando_snap;
             let mem_txt = self.mem_mb.map(|m| format!("{m:.0} MB")).unwrap_or_else(|| "? MB".into());
             ui.label(format!(
                 "{}  •  {}  •  vistos={seen} bloqueados={blocked} ({avg_us:.0}µs/req)  •  mem {mem_txt} cpu {:.0}%  •  {}",
                 if carregando { "carregando…" } else { "pronto" },
                 if perfil_ativo.is_private() { "privada" } else { "normal" },
                 self.cpu_pct,
-                self.manager.url_atual()
+                url_ativa_snap.as_str()
             ));
         });
 
@@ -1810,8 +1949,8 @@ impl eframe::App for App {
                         Err(e) => log(&format!("FINAL db erro: {e}")),
                     }
                     log(&format!(
-                        "auto-encerrando após {secs}s. mem_mb={:?} cpu_pct={:.1}",
-                        self.mem_mb, self.cpu_pct
+                        "auto-encerrando após {secs}s. mem_mb={:?} cpu_pct={:.1} pior_frame_ms={:.0}",
+                        self.mem_mb, self.cpu_pct, self.pior_frame_ms
                     ));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
