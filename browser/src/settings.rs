@@ -6,7 +6,7 @@ use crate::storage::Store;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// "google" | "ddg" | "bing" | "custom" — usado pela barra de endereço.
+    /// "brave" (padrão) | "google" | "ddg" | "bing" | "custom" — barra de endereço.
     pub search_engine: String,
     /// Template do mecanismo personalizado, ex.: `https://duckduckgo.com/?q={query}`.
     /// Sem `{query}`, o termo é acrescentado codificado no fim da URL.
@@ -24,7 +24,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            search_engine: "google".to_string(),
+            search_engine: "brave".to_string(),
             search_custom_url: String::new(),
             home_page: String::new(),
             download_dir: String::new(),
@@ -39,7 +39,7 @@ impl Settings {
     pub fn load(store: &Store) -> Self {
         let mut s = Settings::default();
         if let Some(v) = store.get_setting("search_engine") {
-            if matches!(v.as_str(), "google" | "ddg" | "bing" | "custom") {
+            if matches!(v.as_str(), "brave" | "google" | "ddg" | "bing" | "custom") {
                 s.search_engine = v;
             }
         }
@@ -88,7 +88,7 @@ mod tests {
     fn defaults_e_roundtrip() {
         let s = Store::open_in_memory();
         let padrao = Settings::load(&s);
-        assert_eq!(padrao.search_engine, "google");
+        assert_eq!(padrao.search_engine, "brave");
         assert_eq!(padrao.max_alive_tabs, 6);
         assert!(!padrao.restore_session); // padrão: abrir só a Home
 
@@ -105,9 +105,9 @@ mod tests {
     }
 
     #[test]
-    fn motor_invalido_cai_para_google() {
+    fn motor_invalido_cai_para_brave() {
         let s = Store::open_in_memory();
         s.set_setting("search_engine", "yahoo-inexistente").unwrap();
-        assert_eq!(Settings::load(&s).search_engine, "google");
+        assert_eq!(Settings::load(&s).search_engine, "brave");
     }
 }

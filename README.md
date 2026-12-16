@@ -24,7 +24,7 @@ essa interceptação (ver [`PLANO_ARQUITETURA.md`](PLANO_ARQUITETURA.md)).
 Já funciona:
 
 - Abas com título da página: abrir, fechar, trocar — incluindo abas **privadas** (incognito real do WebView2)
-- Barra de endereço: endereço digitado ou busca (Google, DuckDuckGo ou Bing)
+- Barra de endereço: endereço digitado ou busca (**Brave Search** padrão, Google, DuckDuckGo, Bing ou personalizada)
 - Voltar, avançar e recarregar
 - **Zoom por aba**: − / % / +, `Ctrl+−`, `Ctrl++` e `Ctrl+0` para redefinir, em níveis padrão de navegador
 - **Suspensão de abas**: no máximo 6 WebViews vivas; as inativas são suspensas (LRU) e restauradas ao reativar, preservando URL e zoom
@@ -175,7 +175,7 @@ alone does not expose generic request interception (see
 Already working:
 
 - Tabs with page titles: open/close/switch — including **private** (incognito) tabs
-- Address bar: typed addresses or search (Google, DuckDuckGo or Bing)
+- Address bar: typed addresses or search (**Brave Search** by default, Google, DuckDuckGo, Bing or custom)
 - Back / forward / reload
 - **Per-tab zoom**: − / % / +, `Ctrl+−`, `Ctrl++`, `Ctrl+0` to reset, standard browser levels
 - History/bookmarks in **SQLite** (`%APPDATA%\Prism Browser\prism.db`, auto-migrated from the legacy JSON); private tabs never read or write them
@@ -186,7 +186,7 @@ Already working:
 - Tab suspension: at most 6 live WebViews (configurable); inactive tabs are suspended (LRU) and restored on activation
 - Downloads: configurable folder, no overwriting, dangerous-file warning, open-folder/copy-link/remove; private downloads are session-only
 - Per-site permissions panel (requests without a saved decision are denied and queued for your decision; private decisions are session-only)
-- Persisted settings (search engine — including a **custom** `{query}` template — home page, download folder, live-tab limit)
+- Persisted settings (search engine — **Brave Search** by default, including a **custom** `{query}` template — home page, download folder, live-tab limit)
 - **Starts on the Home page by default**; restoring the previous session is an opt-in setting (off by default)
 - JS→Rust bridge hardening: IPC accepts only `nav:<http(s) url>` from the home page, site permissions denied by default, `window.open` routed into the current tab after validation
 

@@ -124,7 +124,7 @@ impl WebViewManager {
             store,
             filter,
             stats,
-            search_engine: "google".to_string(),
+            search_engine: "brave".to_string(),
             search_custom: String::new(),
             download_dir_cfg: Arc::new(Mutex::new(String::new())),
         }

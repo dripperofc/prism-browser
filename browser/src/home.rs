@@ -71,6 +71,7 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
   <div id="clock"></div>
   <form id="f">
     <select id="engine" title="Mecanismo de busca">
+      <option value="brave" selected>Brave</option>
       <option value="google">Google</option>
       <option value="ddg">DuckDuckGo</option>
       <option value="bing">Bing</option>
@@ -91,10 +92,11 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
 <footer>Privado por desenho · histórico só neste computador · pressione <kbd>/</kbd> para buscar</footer>
 <script>
   var engines = {
+    brave: "https://search.brave.com/search?q=",
     google: "https://www.google.com/search?q=",
     ddg: "https://duckduckgo.com/?q=",
     bing: "https://www.bing.com/search?q=",
-    custom: "https://www.google.com/search?q="
+    custom: "https://search.brave.com/search?q="
   };
   function go(v){
     if(!v) return;
@@ -104,7 +106,7 @@ pub const START_HTML: &str = r#"<!doctype html><html lang="pt-BR"><head><meta ch
     else if(!/\s/.test(v) && v.indexOf('.')>-1) url='https://'+v;
     else if(engine === 'custom' && engines.custom.indexOf('{query}') > -1)
       url = engines.custom.replace('{query}', encodeURIComponent(v));
-    else url = (engines[engine] || engines.google) + encodeURIComponent(v);
+    else url = (engines[engine] || engines.brave) + encodeURIComponent(v);
     window.ipc.postMessage('nav:'+url);
   }
   document.getElementById('f').addEventListener('submit', function(e){

@@ -17,18 +17,20 @@ pub fn encode_component(s: &str) -> String {
     out
 }
 
-/// Prefixo de busca por mecanismo ("google" | "ddg" | "bing"; desconhecido → google).
+/// Prefixo de busca por mecanismo ("brave" | "google" | "ddg" | "bing";
+/// desconhecido → Brave, o mecanismo padrão do Prism).
 pub fn search_prefix(engine: &str) -> &'static str {
     match engine {
+        "google" => "https://www.google.com/search?q=",
         "ddg" => "https://duckduckgo.com/?q=",
         "bing" => "https://www.bing.com/search?q=",
-        _ => "https://www.google.com/search?q=",
+        _ => "https://search.brave.com/search?q=",
     }
 }
 
 /// Converte a entrada do usuário (endereço ou texto de busca) numa URL http(s).
 pub fn normalize_input(input: &str) -> String {
-    normalize_with_engine(input, "google")
+    normalize_with_engine(input, "brave")
 }
 
 pub fn normalize_with_engine(input: &str, engine: &str) -> String {
@@ -114,7 +116,7 @@ mod tests {
         );
         assert_eq!(
             normalize_input("rust browser"),
-            "https://www.google.com/search?q=rust%20browser"
+            "https://search.brave.com/search?q=rust%20browser"
         );
         assert_eq!(normalize_input("   "), "about:blank");
     }
@@ -127,7 +129,11 @@ mod tests {
         );
         assert_eq!(
             normalize_with_engine("rust", "desconhecido"),
-            "https://www.google.com/search?q=rust"
+            "https://search.brave.com/search?q=rust"
+        );
+        assert_eq!(
+            normalize_with_engine("rust", "brave"),
+            "https://search.brave.com/search?q=rust"
         );
     }
 
@@ -141,10 +147,10 @@ mod tests {
             normalize_with_engine_custom("rust", "custom", "https://ex.com/?q="),
             "https://ex.com/?q=rust"
         );
-        // custom vazio cai para o Google
+        // custom vazio cai para o Brave (padrão)
         assert_eq!(
             normalize_with_engine_custom("rust", "custom", ""),
-            "https://www.google.com/search?q=rust"
+            "https://search.brave.com/search?q=rust"
         );
         // URL digitada não vira busca
         assert_eq!(

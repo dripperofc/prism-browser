@@ -807,12 +807,20 @@ impl eframe::App for App {
                     ui.label("Busca");
                     egui::ComboBox::from_id_salt("search_engine")
                         .selected_text(match self.settings.search_engine.as_str() {
+                            "google" => "Google",
                             "ddg" => "DuckDuckGo",
                             "bing" => "Bing",
                             "custom" => "Personalizada",
-                            _ => "Google",
+                            _ => "Brave Search",
                         })
                         .show_ui(ui, |ui| {
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.search_engine,
+                                    "brave".to_string(),
+                                    "Brave Search",
+                                )
+                                .changed();
                             settings_changed |= ui
                                 .selectable_value(
                                     &mut self.settings.search_engine,
