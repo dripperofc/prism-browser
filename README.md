@@ -35,8 +35,10 @@ Já funciona:
 - **Abertura sempre na Home** por padrão; restaurar a sessão anterior é opt-in desligado nas Configurações
 - Histórico e favoritos em **SQLite** (`%APPDATA%\Prism Browser\prism.db`), com migração automática do antigo `browser-data.json`; aba privada nunca grava nem lê esses dados
 - Página inicial própria: busca, atalhos, visitados recentemente e estatísticas da sessão
-- Interceptação nativa de requisições registrada em toda aba (por enquanto bloqueia
-  só domínios de teste; as listas reais de anúncios/rastreadores são a Fase 2)
+- **Prism Shields**: motor de filtros EasyList/EasyPrivacy (parser com subset documentado em `shields.rs`),
+  listas baixáveis em background com validação, exceções por site, painel com estatísticas reais da sessão
+- **Temas** Escuro/Claro/Grafite, **abas fixadas** (menu de contexto: fixar/duplicar/fechar outras/à direita),
+  **localizar na página** (`Ctrl+F`, via `window.find`) e **Gerenciador de tarefas** (estado das abas + suspender/reativar)
 - Isolamento entre perfil normal e privado **provado em teste** (Fase 0 e autoteste `BROWSER_AUTOTEST_ISOLATION=1`)
 - Segurança da ponte JS→Rust: IPC aceita só `nav:<url http(s)>` vindo da home, permissões de sites (câmera/mic/localização) negadas por padrão e `window.open` roteado para a aba atual após validação
 
@@ -184,8 +186,10 @@ Already working:
 - **Per-tab zoom**: − / % / +, `Ctrl+−`, `Ctrl++`, `Ctrl+0` to reset, standard browser levels
 - History/bookmarks in **SQLite** (`%APPDATA%\Prism Browser\prism.db`, auto-migrated from the legacy JSON); private tabs never read or write them
 - Custom home page: search, shortcuts, recently visited and session statistics
-- Native COM request interception registered on every tab (currently blocks only
-  test domains; real ad/tracker lists are Phase 2)
+- **Prism Shields**: EasyList/EasyPrivacy filter engine (documented parser subset in `shields.rs`),
+  background list downloads with validation, per-site exceptions, panel with real session statistics
+- **Themes** Dark/Light/Graphite, **pinned tabs** (context menu: pin/duplicate/close others/right),
+  **find in page** (`Ctrl+F`, via `window.find`) and a **Task Manager** (tab states + suspend/reactivate)
 - Normal/private profile isolation proven by automated test runs (Phase 0 + `BROWSER_AUTOTEST_ISOLATION=1`)
 - Tab suspension: at most 6 live WebViews (configurable); inactive tabs are suspended (LRU) and restored on activation
 - Downloads: configurable folder, no overwriting, dangerous-file warning, open-folder/copy-link/remove; private downloads are session-only
