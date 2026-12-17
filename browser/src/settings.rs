@@ -19,8 +19,12 @@ pub struct Settings {
     pub max_alive_tabs: usize,
     /// Restaurar as abas da última sessão ao abrir.
     pub restore_session: bool,
-    /// Tema da interface: "dark" (padrão) ou "light".
+    /// Tema da interface: "dark" (padrão) | "light" | "graphite".
     pub theme: String,
+    /// Mostrar relógio/saudação na Home.
+    pub home_show_clock: bool,
+    /// Mostrar visitados recentemente na Home.
+    pub home_show_recents: bool,
     /// Enviar cabeçalho "DNT: 1" nas requisições.
     pub dnt: bool,
     /// Bloquear cookies de terceiros.
@@ -40,6 +44,8 @@ impl Default for Settings {
             // Padrão: abrir só a Home ao executar (restaurar sessão é opt-in nas Configurações).
             restore_session: false,
             theme: "dark".to_string(),
+            home_show_clock: true,
+            home_show_recents: true,
             dnt: false,
             block_third_party_cookies: false,
             show_bookmarks_bar: true,
@@ -73,9 +79,15 @@ impl Settings {
             s.restore_session = v == "1";
         }
         if let Some(v) = store.get_setting("theme") {
-            if matches!(v.as_str(), "dark" | "light") {
+            if matches!(v.as_str(), "dark" | "light" | "graphite") {
                 s.theme = v;
             }
+        }
+        if let Some(v) = store.get_setting("home_show_clock") {
+            s.home_show_clock = v == "1";
+        }
+        if let Some(v) = store.get_setting("home_show_recents") {
+            s.home_show_recents = v == "1";
         }
         if let Some(v) = store.get_setting("dnt") {
             s.dnt = v == "1";
@@ -103,6 +115,14 @@ impl Settings {
             if self.restore_session { "1" } else { "0" },
         )?;
         store.set_setting("theme", &self.theme)?;
+        store.set_setting(
+            "home_show_clock",
+            if self.home_show_clock { "1" } else { "0" },
+        )?;
+        store.set_setting(
+            "home_show_recents",
+            if self.home_show_recents { "1" } else { "0" },
+        )?;
         store.set_setting("dnt", if self.dnt { "1" } else { "0" })?;
         store.set_setting(
             "block_third_party_cookies",
@@ -139,7 +159,9 @@ mod tests {
             download_dir: "D:\\\\Downloads".into(),
             max_alive_tabs: 3,
             restore_session: false,
-            theme: "dark".into(),
+            theme: "graphite".into(),
+            home_show_clock: false,
+            home_show_recents: true,
             dnt: true,
             block_third_party_cookies: true,
             show_bookmarks_bar: false,

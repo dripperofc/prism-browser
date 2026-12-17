@@ -66,6 +66,8 @@ struct SessionTab {
     url: String,
     #[serde(default)]
     title: String,
+    #[serde(default)]
+    pinned: bool,
 }
 
 /// Monta o motor de filtros a partir das listas habilitadas no banco.
@@ -126,6 +128,10 @@ struct App {
     show_perms: bool,
     show_shields: bool,
     shield_custom_url: String,
+    show_tasks: bool,
+    show_find: bool,
+    find_query: String,
+    find_focus_pending: bool,
     hist_query: String,
     fav_folder: String,
     fav_new_folder: String,
@@ -175,6 +181,7 @@ impl App {
         manager.set_search_custom(settings.search_custom_url.clone());
         manager.set_dnt(settings.dnt);
         manager.set_block_third_party_cookies(settings.block_third_party_cookies);
+        manager.set_home_flags(settings.home_show_clock, settings.home_show_recents);
         manager.set_max_alive(settings.max_alive_tabs);
         manager.set_download_dir(settings.download_dir.clone());
         let dnt = settings.dnt;
@@ -213,6 +220,10 @@ impl App {
             show_perms: false,
             show_shields: false,
             shield_custom_url: String::new(),
+            show_tasks: false,
+            show_find: false,
+            find_query: String::new(),
+            find_focus_pending: false,
             hist_query: String::new(),
             fav_folder: String::new(),
             fav_new_folder: String::new(),
@@ -328,6 +339,7 @@ impl App {
                     Some(SessionTab {
                         title: self.manager.titulo(i),
                         url: u,
+                        pinned: t.pinned,
                     })
                 } else {
                     None
@@ -438,11 +450,14 @@ impl eframe::App for App {
                         if !validas.is_empty() {
                             log(&format!("restaurando sessão com {} aba(s)", validas.len()));
                             for t in &validas {
-                                self.manager.create(
+                                let idx = self.manager.create(
                                     frame,
                                     Profile::Normal,
                                     Destino::Url(t.url.clone()),
                                 );
+                                if t.pinned {
+                                    self.manager.set_pinned(idx, true);
+                                }
                             }
                             self.manager.activate(frame, 0);
                         }
@@ -504,10 +519,15 @@ impl eframe::App for App {
 
         // Aplica o tema visual só quando ele muda (set_visuals todo frame custava no repaint).
         if self.tema_aplicado != self.settings.theme {
-            if self.settings.theme == "light" {
-                ctx.set_visuals(egui::Visuals::light());
-            } else {
-                ctx.set_visuals(egui::Visuals::dark());
+            match self.settings.theme.as_str() {
+                "light" => ctx.set_visuals(egui::Visuals::light()),
+                "graphite" => {
+                    let mut v = egui::Visuals::dark();
+                    v.panel_fill = egui::Color32::from_rgb(24, 27, 34);
+                    v.window_fill = egui::Color32::from_rgb(24, 27, 34);
+                    ctx.set_visuals(v);
+                }
+                _ => ctx.set_visuals(egui::Visuals::dark()),
             }
             self.tema_aplicado = self.settings.theme.clone();
         }
@@ -605,6 +625,10 @@ impl eframe::App for App {
         }
 
         let mut fechar: Option<usize> = None;
+        let mut pin_toggle: Option<usize> = None;
+        let mut dup_menu: Option<usize> = None;
+        let mut close_others: Option<usize> = None;
+        let mut close_right: Option<usize> = None;
         let mut zoom_cmd: Option<i32> = None;
         let mut zoom_reset = false;
         let mut nova_normal = ctrl && tecla_t;
@@ -743,6 +767,9 @@ impl eframe::App for App {
                     if suspensa {
                         rotulo.push_str(" (suspensa)");
                     }
+                    if self.manager.tabs()[i].pinned {
+                        rotulo = format!("📌 {rotulo}");
+                    }
                     // Fundo estilo Brave: barra separadora + destaque da aba ativa.
                     egui::Frame::new()
                         .fill(if ativo {
@@ -756,9 +783,36 @@ impl eframe::App for App {
                             ui.style().visuals.widgets.inactive.bg_stroke.color,
                         ))
                         .show(ui, |ui| {
-                            if ui.selectable_label(ativo, rotulo).clicked() {
+                            let resp = ui.selectable_label(ativo, rotulo);
+                            if resp.clicked() {
                                 ciclar = Some(i as i32 - self.manager.ativo() as i32);
                             }
+                            let esta_fixada = self.manager.tabs()[i].pinned;
+                            resp.context_menu(|ui| {
+                                if ui
+                                    .button(if esta_fixada {
+                                        "Desafixar aba"
+                                    } else {
+                                        "Fixar aba"
+                                    })
+                                    .clicked()
+                                {
+                                    pin_toggle = Some(i);
+                                    ui.close();
+                                }
+                                if ui.button("Duplicar aba").clicked() {
+                                    dup_menu = Some(i);
+                                    ui.close();
+                                }
+                                if ui.button("Fechar outras abas").clicked() {
+                                    close_others = Some(i);
+                                    ui.close();
+                                }
+                                if ui.button("Fechar abas à direita").clicked() {
+                                    close_right = Some(i);
+                                    ui.close();
+                                }
+                            });
                         });
                     if ui.button("×").clicked() {
                         fechar = Some(i);
@@ -936,6 +990,13 @@ impl eframe::App for App {
                 if ui.button("⚙").on_hover_text("Configurações").clicked() {
                     self.show_settings = !self.show_settings;
                 }
+                if ui
+                    .button("Tarefas")
+                    .on_hover_text("Gerenciador de tarefas")
+                    .clicked()
+                {
+                    self.show_tasks = !self.show_tasks;
+                }
                 if !editing && !url.is_empty() {
                     self.addr = url;
                 }
@@ -1037,7 +1098,11 @@ impl eframe::App for App {
                             if t.profile.is_private() || t.is_start { return None; }
                             let u = self.manager.url_de(i);
                             if url::validate_navigation_url(&u) {
-                                Some(SessionTab { title: self.manager.titulo(i), url: u })
+                                Some(SessionTab {
+                                    title: self.manager.titulo(i),
+                                    url: u,
+                                    pinned: t.pinned,
+                                })
                             } else { None }
                         })
                         .collect();
@@ -1135,7 +1200,7 @@ impl eframe::App for App {
             if let Some(i) = duplicar_tab {
                 let u = self.manager.url_de(i);
                 if url::validate_navigation_url(&u) {
-                    let perfil = self.manager.tabs()[i].profile.clone();
+                    let perfil = self.manager.tabs()[i].profile;
                     let d2 = self.manager.create(frame, perfil, Destino::Url(u.clone()));
                     self.manager.activate(frame, d2);
                     self.show_tabs_mgr = false;
@@ -1151,7 +1216,7 @@ impl eframe::App for App {
                         let u = self.manager.url_de(i);
                         if url::validate_navigation_url(&u) && !t.is_start {
                             self.closed_tabs
-                                .push((u, self.manager.titulo(i), t.profile.clone()));
+                                .push((u, self.manager.titulo(i), t.profile));
                             if self.closed_tabs.len() > 10 {
                                 self.closed_tabs.remove(0);
                             }
@@ -1343,6 +1408,18 @@ impl eframe::App for App {
                             "Restaurar sessão anterior ao abrir",
                         )
                         .changed();
+                    settings_changed |= ui
+                        .checkbox(
+                            &mut self.settings.home_show_clock,
+                            "Mostrar relógio na Home",
+                        )
+                        .changed();
+                    settings_changed |= ui
+                        .checkbox(
+                            &mut self.settings.home_show_recents,
+                            "Mostrar recentes na Home",
+                        )
+                        .changed();
                     ui.label("Máximo de abas vivas em memória");
                     settings_changed |= ui
                         .add(egui::DragValue::new(&mut self.settings.max_alive_tabs).range(2..=20))
@@ -1365,10 +1442,10 @@ impl eframe::App for App {
                     ui.separator();
                     ui.label("Tema da interface");
                     egui::ComboBox::from_id_salt("theme")
-                        .selected_text(if self.settings.theme == "light" {
-                            "Claro"
-                        } else {
-                            "Escuro"
+                        .selected_text(match self.settings.theme.as_str() {
+                            "light" => "Claro",
+                            "graphite" => "Grafite",
+                            _ => "Escuro",
                         })
                         .show_ui(ui, |ui| {
                             settings_changed |= ui
@@ -1383,6 +1460,13 @@ impl eframe::App for App {
                                     &mut self.settings.theme,
                                     "light".to_string(),
                                     "Claro",
+                                )
+                                .changed();
+                            settings_changed |= ui
+                                .selectable_value(
+                                    &mut self.settings.theme,
+                                    "graphite".to_string(),
+                                    "Grafite",
                                 )
                                 .changed();
                         });
@@ -1416,6 +1500,10 @@ impl eframe::App for App {
                 self.manager.set_dnt(self.settings.dnt);
                 self.manager
                     .set_block_third_party_cookies(self.settings.block_third_party_cookies);
+                self.manager.set_home_flags(
+                    self.settings.home_show_clock,
+                    self.settings.home_show_recents,
+                );
                 self.manager.set_max_alive(self.settings.max_alive_tabs);
                 self.manager
                     .set_download_dir(self.settings.download_dir.clone());
@@ -1743,6 +1831,95 @@ impl eframe::App for App {
             }
         }
 
+        // ---- Gerenciador de tarefas ----
+        let mut task_activate: Option<usize> = None;
+        let mut task_suspend: Option<usize> = None;
+        if self.show_tasks {
+            let mem_txt = self
+                .mem_mb
+                .map(|m| format!("{m:.0} MB"))
+                .unwrap_or_else(|| "? MB".into());
+            egui::Window::new("Gerenciador de tarefas")
+                .open(&mut self.show_tasks)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Processo: mem {mem_txt} · cpu {:.0}% · abas {}/{} vivas",
+                        self.cpu_pct,
+                        self.manager.alive_count(),
+                        self.manager.len()
+                    ));
+                    ui.label("Métricas por aba do WebView2 não são expostas — só estado real (viva/suspensa).");
+                    for i in 0..self.manager.len() {
+                        let t = &self.manager.tabs()[i];
+                        let titulo = self.manager.titulo(i);
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "{} · {:?} · {}",
+                                titulo,
+                                t.profile,
+                                if t.alive() { "ativa" } else { "suspensa" }
+                            ));
+                            if !t.alive() && ui.button("Reativar").clicked() {
+                                task_activate = Some(i);
+                            }
+                            if t.alive() && i != self.manager.ativo() && ui.button("Suspender").clicked() {
+                                task_suspend = Some(i);
+                            }
+                            if ui.button("Fechar").clicked() {
+                                fechar = Some(i);
+                            }
+                        });
+                    }
+                });
+        }
+        if let Some(i) = task_activate {
+            self.manager.activate(frame, i);
+            self.ultimo_rect = None;
+        }
+        if let Some(i) = task_suspend {
+            self.manager.suspend(i);
+        }
+
+        // ---- Localizar na página (Ctrl+F, via window.find do Chromium) ----
+        let mut find_exec: Option<bool> = None;
+        if self.show_find {
+            egui::Window::new("Localizar na página")
+                .open(&mut self.show_find)
+                .show(ctx, |ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.find_query)
+                            .hint_text("Texto para localizar…")
+                            .desired_width(280.0),
+                    );
+                    if self.find_focus_pending {
+                        resp.request_focus();
+                        self.find_focus_pending = false;
+                    }
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        find_exec = Some(false);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Anterior").clicked() {
+                            find_exec = Some(true);
+                        }
+                        if ui.button("Próximo").clicked() {
+                            find_exec = Some(false);
+                        }
+                    });
+                });
+        }
+        if let Some(backwards) = find_exec {
+            if !self.manager.is_empty() && !self.find_query.is_empty() {
+                let idx = self.manager.ativo();
+                if let Some(wv) = self.manager.wv_of(idx) {
+                    let termo = serde_json::to_string(&self.find_query)
+                        .unwrap_or_else(|_| "\"\"".to_string());
+                    let js = format!("window.find({termo},false,{backwards},true)");
+                    let _ = wv.evaluate_script(&js);
+                }
+            }
+        }
+
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             let (seen, blocked, avg_us) = self.stats.snapshot(perfil_ativo);
             let carregando = carregando_snap;
@@ -1780,12 +1957,62 @@ impl eframe::App for App {
                 self.ultimo_rect = None;
             }
         }
+        if let Some(i) = pin_toggle {
+            self.manager.toggle_pinned(i);
+            self.ultimo_rect = None;
+        }
+        if let Some(i) = dup_menu {
+            let u = self.manager.url_de(i);
+            if url::validate_navigation_url(&u) {
+                let perfil = self.manager.tabs()[i].profile;
+                let nidx = self.manager.create(frame, perfil, Destino::Url(u));
+                if self.manager.tabs()[i].pinned {
+                    self.manager.set_pinned(nidx, true);
+                }
+                self.manager.activate(frame, nidx);
+                self.ultimo_rect = None;
+            }
+        }
+        if let Some(alvo) = close_others {
+            let alvos: Vec<usize> = (0..self.manager.len()).filter(|&j| j != alvo).collect();
+            for j in alvos.into_iter().rev() {
+                if let Some(t) = self.manager.tabs().get(j) {
+                    let u = self.manager.url_de(j);
+                    if url::validate_navigation_url(&u) && !t.is_start {
+                        self.closed_tabs
+                            .push((u, self.manager.titulo(j), t.profile));
+                        if self.closed_tabs.len() > 10 {
+                            self.closed_tabs.remove(0);
+                        }
+                    }
+                }
+                self.manager.close(frame, j);
+            }
+            self.ultimo_rect = None;
+        }
+        if let Some(alvo) = close_right {
+            let alvos: Vec<usize> = (alvo + 1..self.manager.len()).collect();
+            for j in alvos.into_iter().rev() {
+                if let Some(t) = self.manager.tabs().get(j) {
+                    let u = self.manager.url_de(j);
+                    if url::validate_navigation_url(&u) && !t.is_start {
+                        self.closed_tabs
+                            .push((u, self.manager.titulo(j), t.profile));
+                        if self.closed_tabs.len() > 10 {
+                            self.closed_tabs.remove(0);
+                        }
+                    }
+                }
+                self.manager.close(frame, j);
+            }
+            self.ultimo_rect = None;
+        }
         if let Some(i) = fechar {
             if let Some(t) = self.manager.tabs().get(i) {
                 let u = self.manager.url_de(i);
                 if url::validate_navigation_url(&u) && !t.is_start {
                     self.closed_tabs
-                        .push((u, self.manager.titulo(i), t.profile.clone()));
+                        .push((u, self.manager.titulo(i), t.profile));
                     if self.closed_tabs.len() > 10 {
                         self.closed_tabs.remove(0);
                     }
@@ -1874,7 +2101,8 @@ impl eframe::App for App {
             }
         }
         if buscar_pagina {
-            log("buscar na página: não exposto pelo WebView2/wry");
+            self.show_find = true;
+            self.find_focus_pending = true;
         }
         if tela_cheia {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));

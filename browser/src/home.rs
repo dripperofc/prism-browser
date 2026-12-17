@@ -197,12 +197,14 @@ pub const START_HTML: &str = r##"<!doctype html><html lang="pt-BR"><head><meta c
   tick(); setInterval(tick, 20000);
   window.__homeData = function(data){
     if(data.customSearch) engines.custom = data.customSearch;
+    if(data.showClock === false) document.getElementById('clock').style.display = 'none';
+    if(data.showRecents === false) document.getElementById('recentsWrap').style.display = 'none';
     document.getElementById('stats').innerHTML =
       "<b>" + data.blocked + "</b> bloqueadas · " + data.seen + " requisições verificadas";
     var wrap = document.getElementById('recentsWrap');
     var box = document.getElementById('recents');
     box.innerHTML = "";
-    if(data.recents && data.recents.length){
+    if(data.recents && data.recents.length && data.showRecents !== false){
       wrap.style.display = "block";
       data.recents.forEach(function(r){
         var b = document.createElement('button');

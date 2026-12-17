@@ -68,6 +68,7 @@ pub struct Tab {
     pub profile: Profile,
     pub is_start: bool,
     pub zoom: f64,
+    pub pinned: bool,
     ultimo_uso: u64,
 }
 
@@ -106,6 +107,8 @@ pub struct WebViewManager {
     stats: Arc<InterceptStats>,
     search_engine: String,
     search_custom: String,
+    home_show_clock: bool,
+    home_show_recents: bool,
     download_dir_cfg: Arc<Mutex<String>>,
     dnt: Arc<std::sync::atomic::AtomicBool>,
     block_third_party_cookies: Arc<std::sync::atomic::AtomicBool>,
@@ -129,6 +132,8 @@ impl WebViewManager {
             stats,
             search_engine: "brave".to_string(),
             search_custom: String::new(),
+            home_show_clock: true,
+            home_show_recents: true,
             download_dir_cfg: Arc::new(Mutex::new(String::new())),
             dnt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             block_third_party_cookies: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -221,6 +226,7 @@ impl WebViewManager {
             profile,
             is_start,
             zoom: 1.0,
+            pinned: false,
             ultimo_uso: self.seq,
         });
         let idx = self.tabs.len() - 1;
@@ -279,13 +285,30 @@ impl WebViewManager {
         }
     }
 
+    pub fn set_pinned(&mut self, idx: usize, v: bool) {
+        if idx < self.tabs.len() {
+            self.tabs[idx].pinned = v;
+        }
+    }
+
+    pub fn toggle_pinned(&mut self, idx: usize) {
+        if idx < self.tabs.len() {
+            self.tabs[idx].pinned = !self.tabs[idx].pinned;
+        }
+    }
+
+    pub fn set_home_flags(&mut self, clock: bool, recents: bool) {
+        self.home_show_clock = clock;
+        self.home_show_recents = recents;
+    }
+
     fn enforce_limit(&mut self) {
         while self.alive_count() > self.max_alive {
             let vítima = self
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(i, t)| *i != self.ativo && t.alive())
+                .filter(|(i, t)| *i != self.ativo && t.alive() && !t.pinned)
                 .min_by_key(|(_, t)| t.ultimo_uso)
                 .map(|(i, _)| i);
             match vítima {
@@ -504,6 +527,8 @@ impl WebViewManager {
             let recentes = self.store.history(tab.profile, 6).unwrap_or_default();
             let mut dados = crate::home::home_data(tab.profile, &self.stats, &recentes);
             dados["customSearch"] = serde_json::Value::String(self.search_custom.clone());
+            dados["showClock"] = serde_json::Value::Bool(self.home_show_clock);
+            dados["showRecents"] = serde_json::Value::Bool(self.home_show_recents);
             let js = format!("window.__homeData && window.__homeData({dados});");
             let _ = wv.evaluate_script(&js);
         }

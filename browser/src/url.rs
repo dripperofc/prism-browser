@@ -33,6 +33,7 @@ pub fn normalize_input(input: &str) -> String {
     normalize_with_engine(input, "brave")
 }
 
+#[allow(dead_code)] // biblioteca para testes/chamadores simples; o manager usa a versão _custom
 pub fn normalize_with_engine(input: &str, engine: &str) -> String {
     normalize_with_engine_custom(input, engine, "")
 }
